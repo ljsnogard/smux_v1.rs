@@ -311,6 +311,9 @@ where
     // 若把 `b_tx` move 进下面那个 future，循环一结束它就随 future 析构，本用例
     // 便退化成「对端其实回了 FIN」，什么都验不到。
     let mut b_tx = b_tx;
+    // B 的接收半边必须活过 `close_async`：它一旦被丢弃就会向 A 发 `RESET`，A 的
+    // 两个方向便提前收尾、`close_async` 会返回 `true`。名字不带下划线并在 join 之后
+    // 显式 `drop`，保证它真的活到那时。
     let b_rx = b_rx;
     let a_close = async {
         let mut a_tx = a_tx;
@@ -320,21 +323,22 @@ where
         conn_a.close_async().await
     };
     let b_keepalive = async {
-        // 上限 15 次 × 100 ms = 1.5 秒只是兜底（它必须盖过 A 侧那 1 秒超时）：
-        // 正常情况下 A 排空后立刻发出 `FIN`，本端**接收环的生产端**随之被解复用
-        // 循环关闭——`is_tx_closed` 读的正是那一位（`ChannelRx` 的「生产端」是
-        // 写数据的对方），那就是「可以收工」的信号，循环随即退出。
+        // 上限 15 次 × 100 ms = 1.5 秒必须**盖过** A 侧那 1 秒超时，并且期间不能
+        // 因「A 的 FIN 已到」而提前收工：B 一旦停写，自己的空闲时钟也会在 1 秒后
+        // 到期并回一条 `RESET`，与 A 的 close 超时形成竞态——先到的那条会让
+        // `close_async` 返回 `true`，本用例就变成偶发失败。
+        //
+        // 因此本循环只以「写失败」为退出条件，不再看 `is_tx_closed`；B 的接收
+        // 半边由外层保持存活，循环结束后才 drop。
         for _ in 0..15u32 {
             if write_channel_all_(&mut b_tx, &[0xA5u8]).await.is_err() {
                 break;
             }
             rt.delay(Duration::from_millis(100u64)).await;
-            if b_rx.is_tx_closed() {
-                break;
-            }
         }
     };
     let (closed, ()) = futures::join!(a_close, b_keepalive);
+    drop(b_rx);
     closed
 }
 

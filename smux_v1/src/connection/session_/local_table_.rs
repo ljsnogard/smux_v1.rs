@@ -214,7 +214,8 @@ pub(super) fn handle_read_attach_<C>(
 ///
 /// `PEER_FIN` / `PEER_RESET` 位由 `main_loop` 在处理帧面时置上；这里只负责本地表动作：
 ///
-/// - `RESET`：对端不再接收，本端发送方向作废 —— 摘写表项、放弃「欠一条 `FIN`」的
+/// - `RESET`：对端不再接收，本端发送方向作废 —— **显式关闭发送环消费端**
+///   （唤醒可能 park 在「等环空间」上的写者），摘写表项、放弃「欠一条 `FIN`」的
 ///   登记，再通知 main 有可释放的完成子流；
 /// - `FIN`：对端不再发送，发送方向仍可继续；只通知一次（由表项的 `peer_fin_handled_`
 ///   去重，状态位本身是持久的）。
@@ -245,7 +246,11 @@ pub(super) fn scan_peer_closed_<C>(
         };
         let owner = entry.owner_.clone();
         if owner.is_peer_reset_() {
-            table.remove(pair);
+            if let Option::Some(mut entry) = table.remove(pair) {
+                // `buffex` 的环半部 drop 不置关闭位、也不唤醒对端；必须显式 close。
+                entry.reader_.close();
+                entry.owner_.notify_tx_progress_();
+            }
             raise_release_hint_::<C>(shared);
             continue;
         }

@@ -10,6 +10,8 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
 use smux_v1::connection::Dock;
+use core::cell::Cell;
+use std::rc::Rc;
 
 use crate::common::{
     AcceptAsyncClosureExt,
@@ -389,7 +391,15 @@ pub async fn run_recv_dropped_scenario_<RA, WA, RB, WB, S, RT>(
     let fill = make_flow_payload_(0xD40F_0001u32, K_FLOW_CTRL_RING_CAPACITY);
     let small = make_flow_payload_(0xC0DE_0001u32, K_FLOW_CTRL_SMALL_LEN);
     let echo = make_flow_payload_(0xC0DE_0002u32, K_FLOW_CTRL_SMALL_LEN);
+    // 「A 已写满一整个窗口」的就绪标志：B 必须等它，否则 `RESET` 会先于这次写入
+    // 到达 A，新语义下这次写入会被正确地判成 `Closing`，本用例就不再是在验流控。
+    //
+    // A has finished filling one whole window. B waits for it so that `RESET`
+    // cannot race ahead of the write; otherwise the new semantics would (correctly)
+    // reject it and this case would stop testing flow control.
+    let fill_done = Rc::new(Cell::new(false));
 
+    let a_fill_done = fill_done.clone();
     let a_side = async {
         let mut binding = conn_a
             .bind_async(Dock::new(0x6001u32))
@@ -415,6 +425,7 @@ pub async fn run_recv_dropped_scenario_<RA, WA, RB, WB, S, RT>(
         tx.write_all(&fill)
             .await
             .expect("写满一整个窗口应当成功");
+        a_fill_done.set(true);
 
         // -- 子流 2：同一条连接上的双向往返；连接被杀掉时这一步必然失败。
         let mut opening2: &[u8] = b"probe";
@@ -444,6 +455,7 @@ pub async fn run_recv_dropped_scenario_<RA, WA, RB, WB, S, RT>(
         expect_eof_(&mut rx2).await;
     };
 
+    let b_fill_done = fill_done.clone();
     let b_side = async {
         let mut listener_drop = conn_b
             .bind_async(drop_dock)
@@ -466,7 +478,11 @@ pub async fn run_recv_dropped_scenario_<RA, WA, RB, WB, S, RT>(
             })
             .await
             .expect("B 侧子流 1 裁决应当成功");
-        // **立刻丢掉接收半边**：此后到达子流 1 的数据帧都必须被静默丢弃。
+        // 等 A 把一整个窗口写进发送环，再丢接收半边（见 `fill_done` 的说明）。
+        while !b_fill_done.get() {
+            yield_once_().await;
+        }
+        // **丢掉接收半边**：此后到达子流 1 的数据帧都必须被静默丢弃。
         drop(rx_drop);
 
         // 子流 2：先收 A 的 `small`，回一份 `echo`，再等 EOF。连接被杀掉时这一步失败。
@@ -505,4 +521,19 @@ pub async fn run_recv_dropped_scenario_<RA, WA, RB, WB, S, RT>(
     };
 
     futures::join!(a_side, b_side);
+}
+
+/// 让出一次执行权，驱动本地队列推进一轮。
+async fn yield_once_() {
+    let mut yielded = false;
+    core::future::poll_fn(|cx| {
+        if yielded {
+            core::task::Poll::Ready(())
+        } else {
+            yielded = true;
+            cx.waker().wake_by_ref();
+            core::task::Poll::Pending
+        }
+    })
+    .await;
 }

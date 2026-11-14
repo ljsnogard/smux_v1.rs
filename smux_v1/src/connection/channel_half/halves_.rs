@@ -405,6 +405,10 @@ where
         demand: &'f Demand<usize>,
     ) -> SomeOf<Self::SegmMut<'f>, Self::Err> {
         self.notify_tx_ready_();
+        // 与 `write_async` 共用同一条终局判据：环是否还有空间不改变结论。
+        if self.owner_.abort_reason_().is_some() || self.owner_.is_peer_reset_() {
+            return SomeOf::new_right(ProducerError::Closing);
+        }
         self.ring_.try_write(demand)
     }
 }
@@ -414,13 +418,13 @@ where
     C: TrConnCfg,
 {
     type WriteAsync<'f>
-        = <BufferedTx as TrBuffWrite<u8>>::WriteAsync<'f>
+        = ChannelTxWriteAsync<'f, 'f, C>
     where
         Self: 'f;
 
     fn write_async<'f>(&'f mut self, demand: &'f Demand<usize>) -> Self::WriteAsync<'f> {
         self.notify_tx_ready_();
-        self.ring_.write_async(demand)
+        ChannelTxWriteAsync::new(self, demand)
     }
 }
 
@@ -808,6 +812,61 @@ where
 // 收尾等待的 step 函数
 //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 
+/// [`TrBuffWrite::write_async`] 的 step 函数：等发送环空出空间，同时观察子流终局。
+///
+/// # 为什么不能只等环
+///
+/// `buffex` 的生产端 park 只在「消费端推进读指针」或「消费端被显式关闭」时醒来。
+/// 对端 `RESET` 走的是「摘本地写表」路径，而摘表只是 drop 环读端——按 `buffex` 的
+/// 契约，drop **不置关闭位、也不唤醒对端**。空闲超时虽然会显式关闭发送环消费端，
+/// 但那一步要由**复用循环**执行；复用循环若正卡在传输写上，就永远执行不到。
+/// 两种情形下应用写者都会永久挂起。
+///
+/// 本函数因此把「等环空间」与「子流终局」放在同一次 park 里：
+///
+/// - 子流已中止（空闲超时 / 连接级失败）或对端 `RESET` ⇒ `Closing`，**即使环里
+///   还有空间**也不接受新数据：发送方向已经终止，写进去的字节永远送不到对端；
+/// - 否则环给出段 / 错误 ⇒ 原样返回；
+/// - 两者都没有 ⇒ 同时登记环的等待槽与 `tx_progress_` 通知槽。
+///
+/// [`ChannelState_::notify_both_progress_`]: crate::connection::owner_::ChannelState_::notify_both_progress_
+#[gen_may_cancel_future(ChannelTxWrite, pub, new(pub(super)))]
+async fn channel_tx_write_async_<'f, C, K>(
+    tx: &'f mut ChannelTx<C>,
+    demand: &'f Demand<usize>,
+    cancel: K,
+) -> SomeOf<<ChannelTx<C> as TrBuffTryWrite<u8>>::SegmMut<'f>, ProducerError<usize>>
+where
+    C: TrConnCfg + 'f,
+    K: TrCancellationToken,
+{
+    let ChannelTx { ring_, owner_, .. } = tx;
+    let mut write_fut = core::pin::pin!(core::future::IntoFuture::into_future(
+        ring_.write_async(demand)
+    ));
+    let mut cancel_fut = core::pin::pin!(cancel.child_token().cancellation());
+    poll_fn(|cx| {
+        if core::future::Future::poll(cancel_fut.as_mut(), cx).is_ready() {
+            return Poll::Ready(SomeOf::new_right(ProducerError::Cancelled));
+        }
+        loop {
+            // 本端拆流 / 连接级失败 / 对端 `RESET`：发送方向已经终止，环里即使还有
+            // 空间也不再接受新数据——这些字节永远送不到对端。
+            if owner_.abort_reason_().is_some() || owner_.is_peer_reset_() {
+                return Poll::Ready(SomeOf::new_right(ProducerError::Closing));
+            }
+            if let Poll::Ready(outcome) = core::future::Future::poll(write_fut.as_mut(), cx) {
+                return Poll::Ready(outcome);
+            }
+            match owner_.tx_progress_poll_wait_(cx) {
+                Poll::Ready(()) => continue,
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    })
+    .await
+}
+
 /// [`TrBuffFlush::flush_async`] 的 step 函数：等「发送环已排空」。
 ///
 /// # 完成判据
@@ -1155,6 +1214,82 @@ mod tests_ {
         );
     }
     multi_art_test_!(send_close_keeps_buffered_data_then_eof);
+
+    /// 测试目标：对端 `RESET` 之后，即使发送环还有空间，写端也立刻返回 `Closing`。
+    /// - 手段：在内存环上建一对半部（环为空、空间充足），置 `PEER_RESET`，分别调用
+    ///   `try_write` 与 `write_async`（后者轮询一次）。
+    /// - 判断：两者都直接给出 `ProducerError::Closing`；`write_async` 不得返回
+    ///   `Pending`——`RESET` 意味着发送方向已经终止，装得下也不该再收数据。
+    ///
+    /// Test goal: after peer `RESET`, writes fail with `Closing` even if the ring has
+    /// space.
+    /// Method: build an empty in-memory ring pair, set `PEER_RESET`, then call
+    /// `try_write` and poll `write_async` once.
+    /// Assertion: both return `ProducerError::Closing`; `write_async` must not be
+    /// `Pending`, because `RESET` terminates the send direction regardless of space.
+    async fn peer_reset_rejects_writes_even_with_ring_space() {
+        let (mut tx, _rx) = make_halves_();
+        tx.owner_.set_peer_reset_();
+
+        let demand = Demand::exactly(1usize);
+        let outcome = tx.try_write(&demand);
+        assert!(
+            matches!(outcome.pick_right(), Option::Some(ProducerError::Closing)),
+            "RESET 之后 try_write 必须返回 Closing"
+        );
+
+        let mut write = core::pin::pin!(core::future::IntoFuture::into_future(
+            tx.write_async(&demand)
+        ));
+        let outcome = poll_once_(write.as_mut()).expect("RESET 之后 write_async 不得挂起");
+        assert!(
+            matches!(outcome.pick_right(), Option::Some(ProducerError::Closing)),
+            "RESET 之后 write_async 必须返回 Closing"
+        );
+    }
+    multi_art_test_!(peer_reset_rejects_writes_even_with_ring_space);
+
+    /// 测试目标：空闲超时中止子流时，park 在「等环空间」上的写端被唤醒并返回错误。
+    /// - 手段：先把 64 字节环写满，启动 `write_async` 并轮询一次确认 `Pending`；
+    ///   随后 `claim_abort_(IdleTimeout)` + `notify_both_progress_`，再轮询一次。
+    /// - 判断：第二次轮询为 `Ready` 且错误是 `Closing`；`abort_reason` 为
+    ///   `IdleTimeout`——证明唤醒来自中止通知，而不是环被关闭或空间突然出现。
+    ///
+    /// Test goal: an idle-timeout abort wakes a writer parked on a full send ring.
+    /// Method: fill the 64-byte ring, poll `write_async` once to observe `Pending`,
+    /// then call `claim_abort_(IdleTimeout)` + `notify_both_progress_` and poll again.
+    /// Assertion: the second poll is `Ready` with `Closing`, and `abort_reason` is
+    /// `IdleTimeout`, proving the wake came from the abort notification.
+    async fn idle_abort_wakes_parked_writer() {
+        let (mut tx, _rx) = make_halves_();
+        try_write_all_(&mut tx, &[0u8; 64])
+            .await
+            .expect("写满发送环应当成功");
+
+        let demand = Demand::exactly(1usize);
+        let owner = tx.owner_.clone();
+        let mut write = core::pin::pin!(core::future::IntoFuture::into_future(
+            tx.write_async(&demand)
+        ));
+        assert!(
+            poll_once_(write.as_mut()).is_none(),
+            "环满时 write_async 应当挂起"
+        );
+
+        assert!(
+            owner.claim_abort_(AbortCode_::IdleTimeout),
+            "空闲超时的中止动作应当首次认领成功"
+        );
+        owner.notify_both_progress_();
+
+        let outcome = poll_once_(write.as_mut()).expect("中止通知之后写端必须被唤醒");
+        assert!(
+            matches!(outcome.pick_right(), Option::Some(ProducerError::Closing)),
+            "空闲超时之后 write_async 必须返回 Closing"
+        );
+        assert_eq!(owner.abort_reason_(), Option::Some(MuxError::IdleTimeout));
+    }
+    multi_art_test_!(idle_abort_wakes_parked_writer);
 
     //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
     // 收尾等待语义（`TrBuffFlush` / `TrChannelRx::close_async`）
