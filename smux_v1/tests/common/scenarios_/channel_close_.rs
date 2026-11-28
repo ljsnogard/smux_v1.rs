@@ -18,6 +18,7 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
 use buffex::x_deps::abs_buff::{
+    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrConsumerState, TrProducerState},
 };
@@ -129,7 +130,7 @@ where
                 .income_async()
                 .await
                 .expect("B 应当取到入向建流请求");
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let halves = handle
                 .accept_async_closure(&mut welcome, || {
                     (make_channel_buff_(), make_channel_buff_())
@@ -150,12 +151,12 @@ where
                 .bind_async(Dock::new(local))
                 .await
                 .expect("A 绑定发起 dock 应当成功");
-            let mut message: &[u8] = &[];
+            let mut message = SliceBuffRead::new(&[]);
             let mut handle = binding
                 .open_channel_async(Dock::new(K_CLOSE_SERVER_DOCK), &mut message)
                 .await
                 .expect("A 发起子流应当成功");
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let halves = handle
                 .accept_async_closure(&mut welcome, || {
                     (make_channel_buff_(), make_channel_buff_())

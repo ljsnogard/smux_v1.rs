@@ -34,6 +34,7 @@
 //!
 //! 与单线程版相同：`abs_art-bridge` 的裸名按 feature 解析，本仓缺省 **compio**。
 
+use smux_v1::x_deps::abs_buff::SliceBuffRead;
 use core::mem::MaybeUninit;
 use std::process::ExitCode;
 
@@ -156,8 +157,7 @@ async fn run_() -> Result<(), String> {
                 .income_async()
                 .await
                 .map_err(|e| format!("主线程取入向子流失败：{e:?}"))?;
-            let mut welcome: [u8; 0] = [];
-            let mut welcome: &mut [u8] = &mut welcome[..];
+            let mut welcome = SliceBuffRead::new(&[]);
             let (_tx, mut rx) = incoming
                 .accept_async(&mut welcome, DemoRing_::new(K_RING_CAP))
                 .await
@@ -199,13 +199,12 @@ async fn worker_send_(conn: Conn) -> Result<(), String> {
         .bind_async(Dock::new(K_DOCK_A))
         .await
         .map_err(|e| format!("worker 绑定 dock 失败：{e:?}"))?;
-    let mut invitation: &[u8] = b"Hi from worker!";
+    let mut invitation = SliceBuffRead::new(b"Hi from worker!");
     let mut handle = binding
         .open_channel_async(Dock::new(K_DOCK_B), &mut invitation)
         .await
         .map_err(|e| format!("worker 发起子流失败：{e:?}"))?;
-    let mut welcome: [u8; 0] = [];
-    let mut welcome: &mut [u8] = &mut welcome[..];
+    let mut welcome = SliceBuffRead::new(&[]);
     let (mut tx, _rx) = handle
         .accept_async(&mut welcome, DemoRing_::new(K_RING_CAP))
         .await

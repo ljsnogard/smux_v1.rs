@@ -16,6 +16,7 @@
 //! 全局 `spawn`，所有并发都用 `join!` / `join_all` 表达，因此主 future 始终在当前线程
 //! 被 poll，不会被搬到别的 worker 线程上；worker 线程池只承担运行时自身的调度。
 
+use smux_v1::x_deps::abs_buff::SliceBuffRead;
 use std::process::ExitCode;
 
 use tokio::net::{UnixListener, UnixStream};
@@ -265,7 +266,7 @@ async fn open_channel_(
         .bindings
         .last_mut()
         .ok_or_else(|| "子流 binding 集合为空（内部错误）".to_string())?;
-    let mut invitation: &[u8] = &[];
+    let mut invitation = SliceBuffRead::new(&[]);
     let mut handle = binding
         .open_channel_async(Dock::new(K_SERVICE_DOCK), &mut invitation)
         .await
@@ -273,7 +274,7 @@ async fn open_channel_(
     if let Some(reason) = handle.abort_reason() {
         return Err(format!("子流建流即被中止：{reason:?}"));
     }
-    let mut empty: &mut [u8] = &mut [];
+    let mut empty = SliceBuffRead::new(&[]);
     let (tx, rx): (ChanTx, ChanRx) = handle
         .accept_async(&mut empty, RingPrepare::new(ring_cap))
         .await
@@ -293,7 +294,7 @@ async fn accept_channel_(
     if let Some(reason) = handle.abort_reason() {
         return Err(format!("入向子流建流即被中止：{reason:?}"));
     }
-    let mut empty: &mut [u8] = &mut [];
+    let mut empty = SliceBuffRead::new(&[]);
     let (tx, rx): (ChanTx, ChanRx) = handle
         .accept_async(&mut empty, RingPrepare::new(ring_cap))
         .await

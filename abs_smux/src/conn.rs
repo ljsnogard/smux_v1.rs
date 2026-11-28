@@ -98,6 +98,16 @@ where
         R: 'f + TrBuffRead<C::Data>;
 
     /// Initiate a channel to the remote dock
+    ///
+    /// # 切片调用点
+    ///
+    /// 上游 `abs_buff` 不再为切片直接实现 `TrBuffRead`；要把 `&[u8]` 之类的一次性
+    /// 消息传进来，请先包成 [`SliceBuffRead`](abs_buff::SliceBuffRead)：
+    ///
+    /// ```ignore
+    /// let mut message = abs_buff::SliceBuffRead::new(b"hello");
+    /// binding.open_channel_async(remote, &mut message).await?;
+    /// ```
     fn open_channel_async<'f, R>(
         &'f mut self,
         remote_dock: C::Dock,

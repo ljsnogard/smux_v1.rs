@@ -639,6 +639,7 @@ fn write_field_(
 
 #[cfg(test)]
 mod tests_ {
+    use abs_buff::SliceBuffRead;
     use abs_buff::x_deps::abs_cancel::NonCancellableToken;
 
     use super::*;
@@ -707,7 +708,7 @@ mod tests_ {
     /// 整套用例（字段组合、重复字段、保留 dock、`ReasonCode` 位置、乱序字段、逐字节边界）
     /// 直接压在实际使用的状态机上。
     async fn read_header_from_buf_(bytes: &[u8]) -> Result<FrameHeader, ErrKind> {
-        let mut probe: &[u8] = bytes;
+        let mut probe = SliceBuffRead::new(bytes);
         crate::connection::frame_parser_::read_header_async_::<_, _>(
             &mut probe,
             NonCancellableToken::new(),

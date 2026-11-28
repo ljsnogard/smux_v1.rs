@@ -53,6 +53,16 @@ where
     /// 调用方自行解释**。发起方的 welcome 没有意义（开场消息已经在
     /// [`TrDockBinding::open_channel_async`](crate::conn::TrDockBinding::open_channel_async)
     /// 给出），实现应当忽略这个参数。
+    ///
+    /// # 切片调用点
+    ///
+    /// 上游 `abs_buff` 不再为切片直接实现 `TrBuffRead`；`welcome` 是**读源**，要传
+    /// 一次性切片时请先包成 [`SliceBuffRead`](abs_buff::SliceBuffRead)：
+    ///
+    /// ```ignore
+    /// let mut welcome = abs_buff::SliceBuffRead::new(b"hi");
+    /// handle.accept_async(&mut welcome, prepare).await?;
+    /// ```
     fn accept_async<'f, R, B, P>(
         &'f mut self,
         welcome: &'f mut R,

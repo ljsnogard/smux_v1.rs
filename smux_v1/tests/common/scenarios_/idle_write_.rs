@@ -21,6 +21,7 @@
 use crate::common::AcceptAsyncClosureExt;
 use abs_smux::conn::{TrChannelListener, TrConnection, TrDockBinding};
 use buffex::x_deps::abs_buff::{
+    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -129,7 +130,7 @@ pub async fn run_idle_small_write_scenario_<RA, WA, RB, WB, S, RT>(
         .bind_async(dock_a)
         .await
         .expect("A 侧绑定应当成功");
-    let mut message: &[u8] = &[];
+    let mut message = SliceBuffRead::new(&[]);
     let mut handle = binding_a
         .open_channel_async(dock_b, &mut message)
         .await
@@ -138,7 +139,7 @@ pub async fn run_idle_small_write_scenario_<RA, WA, RB, WB, S, RT>(
     // 两侧的最终裁决必须**并发**推进（主动方的 `OPEN` 在 `accept` 里才发出）。
     let (opened, accepted) = join!(
         async {
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             handle
                 .accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
                 .await
@@ -148,7 +149,7 @@ pub async fn run_idle_small_write_scenario_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到入向请求");
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             incoming
                 .accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
                 .await

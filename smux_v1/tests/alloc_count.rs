@@ -66,6 +66,7 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
 use buffex::x_deps::abs_buff::{
+    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -536,7 +537,7 @@ where
         arm_();
         let g_before = global_usage_();
         let i_before = injected_usage_();
-        let mut message: &[u8] = &[];
+        let mut message = SliceBuffRead::new(&[]);
         let mut handle = binding_a
             .open_channel_async(dock_bs[index], &mut message)
             .await
@@ -546,7 +547,7 @@ where
         let listener = &mut listeners_b[index];
         let (opened, accepted) = join!(
             async {
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 handle
                     .accept_async_closure(&mut welcome, || {
                         let make = || {
@@ -561,7 +562,7 @@ where
                     .income_async()
                     .await
                     .expect("B 侧应当取到入向请求");
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 incoming
                     .accept_async_closure(&mut welcome, || {
                         let make = || {

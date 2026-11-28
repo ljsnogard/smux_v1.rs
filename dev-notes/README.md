@@ -16,7 +16,7 @@
 
 | 文档 | 状态 | 一句话 |
 | --- | --- | --- |
-| `buff-boundary-20261129-0400.md` | **设计稿（abs_buff 侧 `800cee1` 已准备；smux 迁移未开始）** | A-2：切片不直接实现 `TrBuff*`，改为 `IntoBuff*` + `SliceBuffRead/Write`；记录 coherence 取舍、受影响边界与下一会话迁移顺序 |
+| `buff-boundary-20261129-0400.md` | **现行（A-2b 已实施：调用点包装切片；`TrBuff*` 边界不变）** | A-2：切片不直接实现 `TrBuff*`，改为 `IntoBuff*` + `SliceBuffRead/Write`；记录 coherence 取舍、A-2a 的 GAT 阻塞点与实际调用点包装清单 |
 | `session-writer-stall-20261114-1610.md` | **现行（已实施：`write_async` / `try_write` 观察终局，RESET 关闭发送环）** | 子流被取消 / 对端消失后写端永久阻塞的复现、根因（阻塞写者只等环生产端槽，RESET 只 drop 读端、Abort 的关环落在 mux）、修复与验收；含 T-A/T-B/T-C 与剩余 demo 回填 |
 | `perf-spin-sweep-20261101-1807.md` | **现行（默认 `FAST_SPIN=2`；0 为稳健备选）** | 0/2/4/8/16/64/512 扫描：tokio 在 0–16 基本平坦、N≥8 小自旋 +1–4%，compio 近似单调下降（512 低并发 −43%）；综合均值 2 最优（+0.5%），最差用例 0 最优；64 起明显变差，512 是悬崖 |
 | `perf-20261031-0630.md` | 历史（R23 采用 0；后续扫描见 `perf-spin-sweep-20261101-1807.md`，默认已调为 2） | 对比 `07b0e58`/`aa3e402` 与当前 HEAD：raw 不变、tokio N=2 −17%、compio N=2/4/8/16 −36%/−26%/−23%/−14%；根因是控制通道 `mpmc_chan` 的 `FAST_SPIN=512`，`perf record` 中其轮询占 30–44% 用户周期；把控制通道自旋预算降为 0 后全面反超旧版 12–30%，并给出内存/平稳性数据与持续检测方案 |

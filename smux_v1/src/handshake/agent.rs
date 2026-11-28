@@ -515,6 +515,7 @@ where
 #[cfg(test)]
 mod tests_ {
     use abs_cancel::NonCancellableToken;
+    use crate::x_deps::abs_buff::{SliceBuffRead, SliceBuffWrite, buffer::TrProducerState};
 
     use crate::connection::ring_::test_support_::make_test_channel_;
 
@@ -628,7 +629,8 @@ mod tests_ {
         };
         let rx: &[u8] = &[];
         let mut sink = [0u8; 64];
-        let agent = HandshakeAgent::new(&mut sink[..], rx);
+        let agent =
+            HandshakeAgent::new(SliceBuffWrite::new(&mut sink[..]), SliceBuffRead::new(rx));
         let res = agent.invite_async(&proposed, AcceptAllEntries).await;
         assert!(
             matches!(res, Result::Err(HandshakeError::MalformedBody)),
@@ -652,7 +654,8 @@ mod tests_ {
         };
         let rx: &[u8] = &[];
         let mut sink = [0u8; 64];
-        let agent = HandshakeAgent::new(&mut sink[..], rx);
+        let agent =
+            HandshakeAgent::new(SliceBuffWrite::new(&mut sink[..]), SliceBuffRead::new(rx));
         let res = agent.listen_async(&local, AcceptAllEntries).await;
         assert!(
             matches!(res, Result::Err(HandshakeError::MalformedBody)),
@@ -677,7 +680,7 @@ mod tests_ {
         let mut buf = [0u8; 64];
         let capacity = buf.len();
         let len = {
-            let mut cursor: &mut [u8] = &mut buf;
+            let mut cursor = SliceBuffWrite::new(&mut buf[..]);
             write_frame_(
                 &mut cursor,
                 K_INVITE_MAGIC,
@@ -687,14 +690,19 @@ mod tests_ {
             )
             .await
             .expect("写帧应当成功");
-            capacity - cursor.len()
+            let left = cursor
+                .producer_state()
+                .expect("切片缓冲应当报告剩余容量")
+                .0;
+            capacity - left
         };
         // 翻转 CRC 的最后一个字节。
         buf[len - 1] ^= 0xFF;
 
         let rx: &[u8] = &buf[..len];
         let mut sink = [0u8; 64];
-        let agent = HandshakeAgent::new(&mut sink[..], rx);
+        let agent =
+            HandshakeAgent::new(SliceBuffWrite::new(&mut sink[..]), SliceBuffRead::new(rx));
         let local = BasicOpts::default();
         let res = agent.listen_async(&local, AcceptAllEntries).await;
         assert!(

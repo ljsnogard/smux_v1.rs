@@ -26,6 +26,7 @@
 //! A 侧每条子流的读与写都在有界看门狗内返回错误，且两个半部的 `abort_reason()` 都是
 //! `ConnFailed(Transport)`。挂起会先被看门狗抓成 panic（本用例在修复前正是**挂死**）。
 
+use buffex::x_deps::abs_buff::{SliceBuffRead};
 use crate::common::AcceptAsyncClosureExt;
 use core::{
     cell::Cell,
@@ -366,7 +367,7 @@ pub async fn run_conn_failed_wakes_scenario_<RA, WA, RB, WB, S, RT>(
     for i in 0..K_CHANNELS {
         let dock = Dock::new(0x7610u32 + i as u32);
         let mut binding = conn_a.bind_async(dock).await.expect("A 侧绑定应当成功");
-        let mut empty: &[u8] = &[];
+        let mut empty = SliceBuffRead::new(&[]);
         let handle = binding
             .open_channel_async(listener_dock, &mut empty)
             .await
@@ -381,7 +382,7 @@ pub async fn run_conn_failed_wakes_scenario_<RA, WA, RB, WB, S, RT>(
     for mut handle in handles {
         let (opened, accepted) = join!(
             async {
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 handle.accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_RING), crate::common::make_channel_buff_with_(K_RING))).await
             },
             async {
@@ -389,7 +390,7 @@ pub async fn run_conn_failed_wakes_scenario_<RA, WA, RB, WB, S, RT>(
                     .income_async()
                     .await
                     .expect("B 侧应当取到入向请求");
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 incoming.accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_RING), crate::common::make_channel_buff_with_(K_RING))).await
             },
         );

@@ -13,6 +13,7 @@
 //! 由**连接级**的 `close_async` 而不是「丢弃最后一个句柄」来收尾。
 
 use buffex::x_deps::abs_buff::{
+    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffTryWrite, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -127,7 +128,7 @@ where
             .income_async()
             .await
             .expect("B 应当取到入向建流请求");
-        let mut welcome: &[u8] = &[];
+        let mut welcome = SliceBuffRead::new(&[]);
         handle
             .accept_async_closure(&mut welcome, || {
                 (make_channel_buff_(), make_channel_buff_())
@@ -140,12 +141,12 @@ where
             .bind_async(Dock::new(K_CLOSE_CLIENT_DOCK))
             .await
             .expect("A 绑定发起 dock 应当成功");
-        let mut message: &[u8] = &[];
+        let mut message = SliceBuffRead::new(&[]);
         let mut handle = binding
             .open_channel_async(Dock::new(K_CLOSE_SERVER_DOCK), &mut message)
             .await
             .expect("A 发起子流应当成功");
-        let mut welcome: &[u8] = &[];
+        let mut welcome = SliceBuffRead::new(&[]);
         handle
             .accept_async_closure(&mut welcome, || {
                 (make_channel_buff_(), make_channel_buff_())
@@ -276,7 +277,7 @@ where
             .income_async()
             .await
             .expect("B 应当取到入向建流请求");
-        let mut welcome: &[u8] = &[];
+        let mut welcome = SliceBuffRead::new(&[]);
         handle
             .accept_async_closure(&mut welcome, || {
                 (make_channel_buff_(), make_channel_buff_())
@@ -289,12 +290,12 @@ where
             .bind_async(Dock::new(K_CLOSE_CLIENT_DOCK))
             .await
             .expect("A 绑定发起 dock 应当成功");
-        let mut message: &[u8] = &[];
+        let mut message = SliceBuffRead::new(&[]);
         let mut handle = binding
             .open_channel_async(Dock::new(K_CLOSE_SERVER_DOCK), &mut message)
             .await
             .expect("A 发起子流应当成功");
-        let mut welcome: &[u8] = &[];
+        let mut welcome = SliceBuffRead::new(&[]);
         handle
             .accept_async_closure(&mut welcome, || {
                 (make_channel_buff_(), make_channel_buff_())
@@ -419,7 +420,7 @@ pub async fn run_drop_flush_scenario_<RA, WA, RB, WB, S, RT>(
             .income_async()
             .await
             .expect("B 应当取到入向建流请求");
-        let mut welcome: &[u8] = &[];
+        let mut welcome = SliceBuffRead::new(&[]);
         let (tx, rx) = handle
             .accept_async_closure(&mut welcome, || {
                 (make_channel_buff_(), make_channel_buff_())
@@ -433,12 +434,12 @@ pub async fn run_drop_flush_scenario_<RA, WA, RB, WB, S, RT>(
             .bind_async(Dock::new(K_CLOSE_CLIENT_DOCK))
             .await
             .expect("A 绑定发起 dock 应当成功");
-        let mut message: &[u8] = &[];
+        let mut message = SliceBuffRead::new(&[]);
         let mut handle = binding
             .open_channel_async(Dock::new(K_CLOSE_SERVER_DOCK), &mut message)
             .await
             .expect("A 发起子流应当成功");
-        let mut welcome: &[u8] = &[];
+        let mut welcome = SliceBuffRead::new(&[]);
         let (tx, rx) = handle
             .accept_async_closure(&mut welcome, || {
                 (make_channel_buff_(), make_channel_buff_())

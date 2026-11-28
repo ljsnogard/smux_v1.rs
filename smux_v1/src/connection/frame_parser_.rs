@@ -728,6 +728,8 @@ pub(crate) fn decode_header_sync_(bytes: &[u8]) -> Result<(FrameHeader, usize), 
 
 #[cfg(test)]
 mod tests_ {
+    use abs_buff::SliceBuffRead;
+
     use super::*;
     use crate::connection::frame_::encode_header_into_;
 
@@ -1241,7 +1243,7 @@ mod tests_ {
     /// - 手段：用一个空切片做读源，调 [`read_header_async_`]。
     /// - 判断：返回 [`MuxError::PeerClosed`]。
     async fn exhausted_input_reports_peer_closed_() {
-        let mut empty: &[u8] = &[];
+        let mut empty = SliceBuffRead::new(&[]);
         let err = read_header_async_::<_, _>(&mut empty, abs_cancel::NonCancellableToken::new())
             .await
             .expect_err("空输入应当报错");
@@ -1253,7 +1255,7 @@ mod tests_ {
     /// - 手段：把「保留字段标识」这一畸形帧头交给异步入口（用切片读源）。
     /// - 判断：返回 [`MuxError::UnsupportedField`]。
     async fn protocol_errors_survive_async_entry_() {
-        let mut bytes: &[u8] = &[0x05u8, 0x06];
+        let mut bytes = SliceBuffRead::new(&[0x05u8, 0x06]);
         let err = read_header_async_::<_, _>(&mut bytes, abs_cancel::NonCancellableToken::new())
             .await
             .expect_err("保留字段标识应当报错");

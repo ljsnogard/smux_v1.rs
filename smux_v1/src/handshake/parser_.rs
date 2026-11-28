@@ -401,16 +401,24 @@ mod tests_ {
         magic: MagicField,
         values: &[Option<usize>; K_BASIC_KEY_COUNT],
     ) -> usize {
+        use buffex::x_deps::abs_buff::{
+            SliceBuffWrite,
+            buffer::TrProducerState,
+        };
         use buffex::x_deps::abs_cancel::NonCancellableToken;
         let checksum = crate::handshake::codec_::K_DEFAULT_CHECKSUM;
         let capacity = buf.len();
         // 本函数只在单元测试里跑：这里 `block_on` 一个立即完成的写。
-        let mut cursor: &mut [u8] = buf;
+        let mut cursor = SliceBuffWrite::new(buf);
         let cancel = NonCancellableToken::new();
         write_frame_(&mut cursor, magic, values, &checksum, cancel)
             .await
             .expect("写帧应当成功");
-        capacity - cursor.len()
+        let left = cursor
+            .producer_state()
+            .expect("切片缓冲应当报告剩余容量")
+            .0;
+        capacity - left
     }
 
     /// 测试 sans-IO 状态机在**逐字节**喂入下能解析完整帧。

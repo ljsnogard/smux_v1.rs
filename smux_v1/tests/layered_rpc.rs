@@ -142,7 +142,7 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
     dock::TrDock,
 };
-use buffex::x_deps::abs_buff::{TrBuffRead, TrBuffWrite};
+use buffex::x_deps::abs_buff::{SliceBuffRead, TrBuffRead, TrBuffWrite};
 use smux_v1::{
     connection::{
         BindError, ChannelListener, ChannelRx, ChannelTx, Dock, DockBinding, MuxConnection,
@@ -306,13 +306,13 @@ where
         .await
         .expect("客户端绑定临时 dock 应当成功");
     // 【F7 ⚠️】开场消息当前没有消费者，这里按空载荷建流，业务数据走 channel。
-    let mut message: &[u8] = &[];
+    let mut message = SliceBuffRead::new(&[]);
     let mut handle = binding
         .open_channel_async(service_dock, &mut message)
         .await
         .expect("客户端发起子流应当成功");
     // 最终裁决：给出本条子流的两块缓冲（本端接收窗口由此容量算出），此后才发 `OPEN`。
-    let mut welcome: &[u8] = &[];
+    let mut welcome = SliceBuffRead::new(&[]);
     let (tx, rx) = handle
         .accept_async_closure(&mut welcome, || {
             (common::make_channel_buff_(), common::make_channel_buff_())
@@ -399,7 +399,7 @@ where
             let remote = handle.remote_dock();
             // `welcome` 的契约在 `abs_smux` 里是 `TrBuffWrite`（「由库写入应用
             // 缓冲」），与「把欢迎信息发给对端」方向相反，语义存疑；本轮按空载荷发出。
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let (tx, rx) = handle
                 .accept_async_closure(&mut welcome, || {
                     (common::make_channel_buff_(), common::make_channel_buff_())

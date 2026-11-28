@@ -2,6 +2,7 @@
 //! 分配与配额的行为。
 
 use buffex::x_deps::abs_buff::{
+    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -79,12 +80,12 @@ pub async fn run_ring_rejected_scenario_<RA, WA, RB, WB, S, RT>(
         .expect("B 侧开始监听应当成功");
 
     // -- 第 1 段：B 给一块容量 0 的缓冲 ⇒ 必须被拒绝。
-    let mut message: &[u8] = &[];
+    let mut message = SliceBuffRead::new(&[]);
     let mut handle_a = binding_a
         .open_channel_async(remote_b, &mut message)
         .await
         .expect("发起应当成功");
-    let mut welcome: &[u8] = &[];
+    let mut welcome = SliceBuffRead::new(&[]);
     let (verdict_a, verdict_b) = futures::join!(
         async {
             handle_a
@@ -98,7 +99,7 @@ pub async fn run_ring_rejected_scenario_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到发起请求");
-            let mut peer_welcome: &[u8] = &[];
+            let mut peer_welcome = SliceBuffRead::new(&[]);
             handle_b
                 .accept_async_closure(&mut peer_welcome, || {
                     // 容量 0 < 环下限 1 ⇒ 连接应当拒绝这两份内存。
@@ -125,14 +126,14 @@ pub async fn run_ring_rejected_scenario_<RA, WA, RB, WB, S, RT>(
         .listen_async_default()
         .await
         .expect("B 侧第二个监听应当成功");
-    let mut message2: &[u8] = &[];
+    let mut message2 = SliceBuffRead::new(&[]);
     let mut handle_a2 = binding_a
         .open_channel_async(remote_c, &mut message2)
         .await
         .expect("第二次发起应当成功");
     let (a_done, b_done) = futures::join!(
         async {
-            let mut welcome2: &[u8] = &[];
+            let mut welcome2 = SliceBuffRead::new(&[]);
             let (tx, mut rx) = handle_a2
                 .accept_async_closure(&mut welcome2, || {
                     (make_channel_buff_(), make_channel_buff_())
@@ -146,7 +147,7 @@ pub async fn run_ring_rejected_scenario_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到第二次发起");
-            let mut peer_welcome: &[u8] = &[];
+            let mut peer_welcome = SliceBuffRead::new(&[]);
             let (tx, mut rx) = handle_b2
                 .accept_async_closure(&mut peer_welcome, || {
                     (make_channel_buff_(), make_channel_buff_())
@@ -232,12 +233,12 @@ pub async fn run_per_channel_alloc_scenario_<RA, WA, RB, WB, S, RT>(
     let small = K_CHANNEL_CAPACITY;
     let (a_done, b_done) = futures::join!(
         async {
-            let mut message: &[u8] = &[];
+            let mut message = SliceBuffRead::new(&[]);
             let mut handle = binding_a
                 .open_channel_async(dock_small, &mut message)
                 .await
                 .expect("发起第一条子流应当成功");
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let (tx, mut rx) = handle
                 .accept_async_closure(&mut welcome, move || (make_channel_buff_with_(small), make_channel_buff_with_(small)))
                 .await
@@ -249,7 +250,7 @@ pub async fn run_per_channel_alloc_scenario_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到第一条子流");
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let (tx, mut rx) = handle
                 .accept_async_closure(&mut welcome, move || (make_channel_buff_with_(small), make_channel_buff_with_(small)))
                 .await
@@ -263,12 +264,12 @@ pub async fn run_per_channel_alloc_scenario_<RA, WA, RB, WB, S, RT>(
     let large = K_CHANNEL_CAPACITY * 2;
     let (a_done, b_done) = futures::join!(
         async {
-            let mut message: &[u8] = &[];
+            let mut message = SliceBuffRead::new(&[]);
             let mut handle = binding_a
                 .open_channel_async(dock_large, &mut message)
                 .await
                 .expect("发起第二条子流应当成功");
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let (tx, mut rx) = handle
                 .accept_async_closure(&mut welcome, move || (make_channel_buff_with_(large), make_channel_buff_with_(large)))
                 .await
@@ -280,7 +281,7 @@ pub async fn run_per_channel_alloc_scenario_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到第二条子流");
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let (tx, mut rx) = handle
                 .accept_async_closure(&mut welcome, move || (make_channel_buff_with_(large), make_channel_buff_with_(large)))
                 .await

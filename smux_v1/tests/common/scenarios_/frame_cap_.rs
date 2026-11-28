@@ -21,6 +21,7 @@
 use crate::common::AcceptAsyncClosureExt;
 use abs_smux::conn::{TrChannelListener, TrConnection, TrDockBinding};
 use buffex::x_deps::abs_buff::{
+    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -134,7 +135,7 @@ pub async fn run_frame_cap_scenario_<RA, WA, RB, WB, S, RT>(
         .bind_async(dock_a)
         .await
         .expect("A 侧绑定应当成功");
-    let mut message: &[u8] = &[];
+    let mut message = SliceBuffRead::new(&[]);
     let mut handle = binding_a
         .open_channel_async(dock_b, &mut message)
         .await
@@ -144,7 +145,7 @@ pub async fn run_frame_cap_scenario_<RA, WA, RB, WB, S, RT>(
     // 环容量两边都取 [`K_FRAME_CAP_RING`]：本场景钉的是**发送侧**读自己发送环时的那条路径。
     let (opened, accepted) = join!(
         async {
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             handle
                 .accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_FRAME_CAP_RING), crate::common::make_channel_buff_with_(K_FRAME_CAP_RING)))
                 .await
@@ -154,7 +155,7 @@ pub async fn run_frame_cap_scenario_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到入向请求");
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             incoming
                 .accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_FRAME_CAP_RING), crate::common::make_channel_buff_with_(K_FRAME_CAP_RING)))
                 .await

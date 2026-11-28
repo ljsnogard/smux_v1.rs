@@ -1,6 +1,7 @@
 //! 绑定与建流生命周期场景：dock 绑定的独占性，以及「发起方句柄尚未裁决就被丢弃」。
 
 use buffex::x_deps::abs_buff::{
+    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -175,7 +176,7 @@ pub async fn run_unsettled_handle_scenario_<RA, WA, RB, WB, S, RT>(
         .expect("B 侧开始监听应当成功");
 
     // -- 第 1 段：发起方未裁决就丢弃 ⇒ 登记被彻底撤销，同一 dock 对立刻可复用。
-    let mut message: &[u8] = &[];
+    let mut message = SliceBuffRead::new(&[]);
     let abandoned = binding_a
         .open_channel_async(remote_b, &mut message)
         .await
@@ -186,7 +187,7 @@ pub async fn run_unsettled_handle_scenario_<RA, WA, RB, WB, S, RT>(
         .open_channel_async(remote_b, &mut message)
         .await
         .expect("撤销登记后，同一个 dock 对应当立刻可以再次发起");
-    let mut welcome: &[u8] = &[];
+    let mut welcome = SliceBuffRead::new(&[]);
     let (opened, incoming) = futures::join!(
         async {
             again
@@ -200,7 +201,7 @@ pub async fn run_unsettled_handle_scenario_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到第二次发起的请求");
-            let mut peer_welcome: &[u8] = &[];
+            let mut peer_welcome = SliceBuffRead::new(&[]);
             handle
                 .accept_async_closure(&mut peer_welcome, || {
                     (make_channel_buff_(), make_channel_buff_())
@@ -223,12 +224,12 @@ pub async fn run_unsettled_handle_scenario_<RA, WA, RB, WB, S, RT>(
         .listen_async_default()
         .await
         .expect("B 侧第二个监听应当成功");
-    let mut message2: &[u8] = &[];
+    let mut message2 = SliceBuffRead::new(&[]);
     let mut waiter = binding_a
         .open_channel_async(remote_c, &mut message2)
         .await
         .expect("第二次发起应当成功");
-    let mut welcome2: &[u8] = &[];
+    let mut welcome2 = SliceBuffRead::new(&[]);
     let (verdict, ()) = futures::join!(
         async {
             waiter
@@ -352,14 +353,14 @@ pub async fn run_auto_dock_scenario_<RA, WA, RB, WB, S, RT>(
     );
 
     // -- 端到端：A 在自动分配的 local dock 上发起，B 在自动分配的监听 dock 上应答。
-    let mut message: &[u8] = &[];
+    let mut message = SliceBuffRead::new(&[]);
     let mut handle_a = binding_a
         .open_channel_async(service_dock, &mut message)
         .await
         .expect("向自动分配的 dock 发起应当成功");
     let (a_done, b_done) = futures::join!(
         async {
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let (tx, mut rx) = handle_a
                 .accept_async_closure(&mut welcome, || {
                     (make_channel_buff_(), make_channel_buff_())
@@ -373,7 +374,7 @@ pub async fn run_auto_dock_scenario_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到发起请求");
-            let mut peer_welcome: &[u8] = &[];
+            let mut peer_welcome = SliceBuffRead::new(&[]);
             let (peer_tx, mut peer_rx) = handle_b
                 .accept_async_closure(&mut peer_welcome, || {
                     (make_channel_buff_(), make_channel_buff_())
@@ -400,12 +401,12 @@ pub async fn run_auto_dock_scenario_<RA, WA, RB, WB, S, RT>(
         retired_dock,
         "刚拆流的 dock 仍在宽限期内，自动分配不得把它再发出来"
     );
-    let mut message_again: &[u8] = &[];
+    let mut message_again = SliceBuffRead::new(&[]);
     let mut handle_again = binding_a2
         .open_channel_async(service_dock, &mut message_again)
         .await
         .expect("同一个 remote dock 上必须可以立刻再开一条子流");
-    let mut welcome_again: &[u8] = &[];
+    let mut welcome_again = SliceBuffRead::new(&[]);
     let _ = futures::join!(
         async {
             let (tx, rx) = handle_again
@@ -421,7 +422,7 @@ pub async fn run_auto_dock_scenario_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到第二次发起请求");
-            let mut peer_welcome_again: &[u8] = &[];
+            let mut peer_welcome_again = SliceBuffRead::new(&[]);
             let (peer_tx, peer_rx) = handle_b2
                 .accept_async_closure(&mut peer_welcome_again, || {
                     (make_channel_buff_(), make_channel_buff_())

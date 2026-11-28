@@ -769,6 +769,11 @@ pub(super) fn confirm_matches_(
 mod tests_ {
     use buffex::x_deps::abs_cancel::NonCancellableToken;
 
+    use abs_buff::{
+        SliceBuffRead, SliceBuffWrite,
+        buffer::{TrConsumerState, TrProducerState},
+    };
+
     use super::*;
     /// 目的：验证写侧基础项校验只接受 `>= 1`，`0` 与「缺省」分别被拒 / 放行。
     ///
@@ -800,12 +805,16 @@ mod tests_ {
         checksum: &HandshakeChecksum,
     ) -> usize {
         let capacity = buf.len();
-        let mut cursor: &mut [u8] = buf;
+        let mut cursor = SliceBuffWrite::new(buf);
         let cancel = NonCancellableToken::new();
         write_frame_(&mut cursor, magic, values, checksum, cancel)
             .await
             .expect("写帧应当成功");
-        capacity - cursor.len()
+        let left = cursor
+            .producer_state()
+            .expect("切片缓冲应当报告剩余容量")
+            .0;
+        capacity - left
     }
 
     /// 测试「帧首算法预告 + 单趟增量校验」的正确性。
@@ -843,7 +852,7 @@ mod tests_ {
             accum.update_(&buf[..coverage_len]);
             assert_eq!(accum.finalize_(), one_shot);
 
-            let mut probe: &[u8] = &buf[..total];
+            let mut probe = SliceBuffRead::new(&buf[..total]);
             let mut reader =
                 FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
                     .await
@@ -889,7 +898,7 @@ mod tests_ {
             assert_eq!(checksum.checksum_len(), crc_len);
             let mut buf = [0u8; 64];
             let total = write_into_buf_(&mut buf, K_ACCEPT_MAGIC, &values, &checksum).await;
-            let mut probe: &[u8] = &buf[..total];
+            let mut probe = SliceBuffRead::new(&buf[..total]);
             let mut reader =
                 FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
                     .await
@@ -917,7 +926,7 @@ mod tests_ {
         let mut buf = [0u8; 64];
         let total = write_into_buf_(&mut buf, K_INVITE_MAGIC, &values, &checksum).await;
         buf[total - 1] ^= 0xFF;
-        let mut probe: &[u8] = &buf[..total];
+        let mut probe = SliceBuffRead::new(&buf[..total]);
         let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
             .await
             .expect("magic 与算法预告应当可读");
@@ -933,7 +942,7 @@ mod tests_ {
         let mut buf = [0u8; 8];
         buf[..4].copy_from_slice(&K_INVITE_MAGIC);
         buf[4] = compose_header_(NegotiationKey::Checksum, NegotiationValType::BeU8);
-        let mut probe: &[u8] = &buf;
+        let mut probe = SliceBuffRead::new(&buf);
         let res = FrameReader::begin_async_(&mut probe, NonCancellableToken::new()).await;
         assert!(matches!(res, Result::Err(WireError::UnsupportedOption)));
     }
@@ -961,7 +970,7 @@ mod tests_ {
         // 帧尾校验头是倒数第 3 个字节（2 字节 crc）。
         let trailer = total - 3;
         buf[trailer] = compose_header_(NegotiationKey::Checksum, NegotiationValType::BeU32);
-        let mut probe: &[u8] = &buf[..total];
+        let mut probe = SliceBuffRead::new(&buf[..total]);
         let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
             .await
             .expect("magic 与算法预告应当可读");
@@ -981,7 +990,7 @@ mod tests_ {
         // 非法条目：key = 0x05。
         buf[5] = 0x05;
         buf[6] = 0x01;
-        let mut probe: &[u8] = &buf[..7];
+        let mut probe = SliceBuffRead::new(&buf[..7]);
         let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
             .await
             .expect("magic 与算法预告应当可读");
@@ -999,7 +1008,7 @@ mod tests_ {
         buf[4] = compose_header_(NegotiationKey::Checksum, NegotiationValType::BeU16);
         buf[5] = compose_header_(NegotiationKey::ExtMsg, NegotiationValType::BeU8);
         buf[6] = 0x00;
-        let mut probe: &[u8] = &buf[..7];
+        let mut probe = SliceBuffRead::new(&buf[..7]);
         let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
             .await
             .expect("magic 与算法预告应当可读");
@@ -1022,7 +1031,7 @@ mod tests_ {
         buf[9] = compose_header_(NegotiationKey::Checksum, NegotiationValType::BeU16);
         let crc = HANDSHAKE_CRC16.checksum(&buf[..10]);
         buf[10..12].copy_from_slice(&crc.to_be_bytes());
-        let mut probe: &[u8] = &buf[..12];
+        let mut probe = SliceBuffRead::new(&buf[..12]);
         let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
             .await
             .expect("magic 与算法预告应当可读");
@@ -1040,7 +1049,7 @@ mod tests_ {
         buf[4] = compose_header_(NegotiationKey::Checksum, NegotiationValType::BeU16);
         buf[5] = 0x00;
         buf[6] = 0x00;
-        let mut probe: &[u8] = &buf[..7];
+        let mut probe = SliceBuffRead::new(&buf[..7]);
         let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
             .await
             .expect("magic 与算法预告应当可读");
@@ -1069,7 +1078,7 @@ mod tests_ {
         // 只保留 magic(4) + 算法预告(1) + 第一条 BeU16 条目(3)。
         let cut = 5usize + 3usize;
         assert!(cut < total);
-        let mut probe: &[u8] = &buf[..cut];
+        let mut probe = SliceBuffRead::new(&buf[..cut]);
         // 用块限制读状态机的借用范围，块结束后才能检查 `probe`。
         {
             let mut reader =
@@ -1089,7 +1098,11 @@ mod tests_ {
             assert!(res.is_err(), "截断帧的后续读取应当失败");
             assert!(!reader.is_finished_());
         }
-        assert_eq!(probe.len(), 0usize, "读第一条只消费它自己的字节");
+        assert_eq!(
+            probe.consumer_state().expect("切片缓冲应当报告剩余量").0,
+            0usize,
+            "读第一条只消费它自己的字节"
+        );
     }
     multi_art_test_!(entries_are_yielded_incrementally);
 
@@ -1143,7 +1156,7 @@ mod tests_ {
         )
         .await;
 
-        let mut probe: &[u8] = &buf[..total];
+        let mut probe = SliceBuffRead::new(&buf[..total]);
         let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
             .await
             .expect("magic 与算法预告应当可读");

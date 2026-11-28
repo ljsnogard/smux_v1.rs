@@ -30,6 +30,7 @@
 //! （tokio 是 `#[tokio::main]`、smol 是 `smol::block_on(scope.run_until(..))`），
 //! 而 `MuxConnection` 那一半代码一行都不用动。
 
+use smux_v1::x_deps::abs_buff::SliceBuffRead;
 use core::mem::MaybeUninit;
 
 use abs_art::TrLocalScope;
@@ -123,13 +124,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// **发起侧**：绑一个自己的 dock，向对端监听的 dock 开一条子流，写满载荷后半关闭。
 async fn send_(conn: Conn) -> Result<Conn, Box<dyn std::error::Error>> {
     let mut binding = conn.bind_async(Dock::new(K_DOCK_A)).await?;
-    let mut invitation: &[u8] = b"Hi, SMUX!";
+    let mut invitation = SliceBuffRead::new(b"Hi, SMUX!");
     let mut handle = binding
         .open_channel_async(Dock::new(K_DOCK_B), &mut invitation)
         .await?;
     // 最终裁决：本端此刻交出这条子流要用的两块环内存。
-    let mut welcome: [u8; 0] = [];
-    let mut welcome: &mut [u8] = &mut welcome[..];
+    let mut welcome = SliceBuffRead::new(&[]);
     let (mut tx, _rx) = handle
         .accept_async(&mut welcome, DemoRing_::new(K_RING_CAP))
         .await?;
@@ -149,8 +149,7 @@ async fn recv_(conn: Conn) -> Result<Conn, Box<dyn std::error::Error>> {
         .await?;
 
     let mut incoming = listener.income_async().await?;
-    let mut welcome: [u8; 0] = [];
-    let mut welcome: &mut [u8] = &mut welcome[..];
+    let mut welcome = SliceBuffRead::new(&[]);
     let (_tx, mut rx) = incoming
         .accept_async(&mut welcome, DemoRing_::new(K_RING_CAP))
         .await?;

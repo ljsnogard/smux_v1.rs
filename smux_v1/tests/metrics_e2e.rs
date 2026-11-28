@@ -39,6 +39,7 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
 use buffex::x_deps::abs_buff::{
+    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -261,12 +262,12 @@ async fn metrics_reports_lifecycle_() {
                 .bind_async(Dock::new(0x1001u32))
                 .await
                 .expect("A 侧绑定发起 dock 应当成功");
-            let mut message: &[u8] = &[];
+            let mut message = SliceBuffRead::new(&[]);
             let mut handle = binding
                 .open_channel_async(Dock::new(1u32), &mut message)
                 .await
                 .expect("A 侧发起子流应当成功");
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let (mut tx, mut rx) = handle
                 .accept_async_closure(&mut welcome, || {
                     (make_channel_buff_(), make_channel_buff_())
@@ -306,7 +307,7 @@ async fn metrics_reports_lifecycle_() {
                 Dock::new(1u32),
                 "被动方的 local_dock 应当是监听 dock（镜像语义）"
             );
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             let (mut tx, mut rx) = handle
                 .accept_async_closure(&mut welcome, || {
                     (make_channel_buff_(), make_channel_buff_())

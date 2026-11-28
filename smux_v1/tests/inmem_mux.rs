@@ -31,6 +31,7 @@
 #![feature(allocator_ext)]
 mod common;
 
+use buffex::x_deps::abs_buff::{SliceBuffRead, SliceBuffWrite};
 use crate::common::AcceptAsyncClosureExt;
 use core::{
     cell::Cell,
@@ -169,7 +170,7 @@ async fn run_message_scenario_<RA, WA, RB, WB, S, RT>(
         .expect("B 侧建立 listener 应当成功");
 
     let dock_a = Dock::new(0x2001u32);
-    let mut open_message: &[u8] = b"hello";
+    let mut open_message = SliceBuffRead::new(b"hello");
     let mut handle = conn_a
         .bind_async(dock_a)
         .await
@@ -180,7 +181,7 @@ async fn run_message_scenario_<RA, WA, RB, WB, S, RT>(
 
     let (opened, incoming) = futures::join!(
         async {
-            let mut welcome: &[u8] = &[];
+            let mut welcome = SliceBuffRead::new(&[]);
             handle
                 .accept_async_closure(&mut welcome, || {
                     (
@@ -196,13 +197,13 @@ async fn run_message_scenario_<RA, WA, RB, WB, S, RT>(
                 .await
                 .expect("B 侧应当取到入向建流请求");
             let mut got = [0u8; 16usize];
-            let mut sink: &mut [u8] = &mut got[..];
+            let mut sink = SliceBuffWrite::new(&mut got[..]);
             let n = incoming_handle
                 .read_message_async(&mut sink)
                 .await
                 .expect("B 侧读 OPEN message 应当成功");
             assert_eq!(&got[..n], b"hello", "OPEN message 应原样送达");
-            let mut welcome: &[u8] = b"welcome";
+            let mut welcome = SliceBuffRead::new(b"welcome");
             incoming_handle
                 .accept_async_closure(&mut welcome, || {
                     (
@@ -217,7 +218,7 @@ async fn run_message_scenario_<RA, WA, RB, WB, S, RT>(
     incoming.expect("B 侧最终裁决应当成功");
 
     let mut got = [0u8; 16usize];
-    let mut sink: &mut [u8] = &mut got[..];
+    let mut sink = SliceBuffWrite::new(&mut got[..]);
     let n = handle
         .read_message_async(&mut sink)
         .await
@@ -1101,7 +1102,7 @@ async fn drive_min_transport_<RA, WA, RB, WB, S, RT>(
         .expect("B 侧建立 listener 应当成功");
 
     let dock_a = Dock::new(0x2001u32);
-    let mut message: &[u8] = &[];
+    let mut message = SliceBuffRead::new(&[]);
     let mut handle = conn_a
         .bind_async(dock_a)
         .await
@@ -1114,7 +1115,7 @@ async fn drive_min_transport_<RA, WA, RB, WB, S, RT>(
     let payload_b = common::make_payload_(dock_b.value(), 0usize);
     let (opened, incoming) = futures::join!(
         async {
-            let mut welcome_a: &[u8] = &[];
+            let mut welcome_a = SliceBuffRead::new(&[]);
             handle
                 .accept_async_closure(&mut welcome_a, || (crate::common::make_channel_buff_with_(common::K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(common::K_CHANNEL_CAPACITY)))
                 .await
@@ -1124,7 +1125,7 @@ async fn drive_min_transport_<RA, WA, RB, WB, S, RT>(
                 .income_async()
                 .await
                 .expect("B 侧应当取到入向建流请求");
-            let mut welcome_b: &[u8] = &[];
+            let mut welcome_b = SliceBuffRead::new(&[]);
             incoming_handle
                 .accept_async_closure(&mut welcome_b, || (crate::common::make_channel_buff_with_(common::K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(common::K_CHANNEL_CAPACITY)))
                 .await

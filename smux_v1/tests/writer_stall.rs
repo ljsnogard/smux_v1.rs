@@ -11,6 +11,7 @@
 
 mod common;
 
+use buffex::x_deps::abs_buff::{SliceBuffRead};
 use core::{
     cell::Cell,
     future::Future,
@@ -305,7 +306,7 @@ async fn writer_wakes_on_peer_close_() {
             .bind_async(dock_a)
             .await
             .expect("A 侧绑定发起 dock 应当成功");
-        let mut empty: &[u8] = &[];
+        let mut empty = SliceBuffRead::new(&[]);
         let mut handle = binding_a
             .open_channel_async(dock_b, &mut empty)
             .await
@@ -313,7 +314,7 @@ async fn writer_wakes_on_peer_close_() {
 
         let (opened, incoming) = futures::join!(
             async {
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 handle
                     .accept_async_closure(&mut welcome, || {
                         (
@@ -328,7 +329,7 @@ async fn writer_wakes_on_peer_close_() {
                     .income_async()
                     .await
                     .expect("B 侧应当取到入向建流请求");
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 incoming
                     .accept_async_closure(&mut welcome, || {
                         (
@@ -407,7 +408,7 @@ async fn writer_wakes_on_peer_reset_() {
             .bind_async(dock_a)
             .await
             .expect("A 侧绑定发起 dock 应当成功");
-        let mut empty: &[u8] = &[];
+        let mut empty = SliceBuffRead::new(&[]);
         let mut handle = binding_a
             .open_channel_async(dock_b, &mut empty)
             .await
@@ -415,7 +416,7 @@ async fn writer_wakes_on_peer_reset_() {
 
         let (opened, incoming) = futures::join!(
             async {
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 handle
                     .accept_async_closure(&mut welcome, || {
                         (
@@ -430,7 +431,7 @@ async fn writer_wakes_on_peer_reset_() {
                     .income_async()
                     .await
                     .expect("B 侧应当取到入向建流请求");
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 incoming
                     .accept_async_closure(&mut welcome, || {
                         (
@@ -523,7 +524,7 @@ async fn writer_wakes_on_idle_timeout_() {
             .bind_async(dock_a)
             .await
             .expect("A 侧绑定发起 dock 应当成功");
-        let mut empty: &[u8] = &[];
+        let mut empty = SliceBuffRead::new(&[]);
         let mut handle = binding_a
             .open_channel_async(dock_b, &mut empty)
             .await
@@ -531,7 +532,7 @@ async fn writer_wakes_on_idle_timeout_() {
 
         let (opened, incoming) = futures::join!(
             async {
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 handle
                     .accept_async_closure(&mut welcome, || {
                         (
@@ -546,7 +547,7 @@ async fn writer_wakes_on_idle_timeout_() {
                     .income_async()
                     .await
                     .expect("B 侧应当取到入向建流请求");
-                let mut welcome: &[u8] = &[];
+                let mut welcome = SliceBuffRead::new(&[]);
                 incoming
                     .accept_async_closure(&mut welcome, || {
                         (

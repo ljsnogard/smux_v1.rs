@@ -23,6 +23,7 @@ use core::mem::MaybeUninit;
 use std::time::Instant;
 
 use abs_buff::{
+    SliceBuffRead,
     Demand,
     buffer::{TrSegmRef, TrSegmView},
 };
@@ -268,7 +269,7 @@ pub async fn run_phase(
         for i in 0..params.streams {
             let local = Dock::new(params.base_dock + i as u32);
             let mut binding = conn.bind_async(local).await?;
-            let mut invitation: &[u8] = &[];
+            let mut invitation = SliceBuffRead::new(&[]);
             crate::trace_!("子流 {i}：开始 open");
             let mut handle = binding
                 .open_channel_async(Dock::new(params.service_dock), &mut invitation)
@@ -277,7 +278,7 @@ pub async fn run_phase(
             if let Some(reason) = handle.abort_reason() {
                 failures.push(format!("子流 {i} 建流即被中止：{reason:?}"));
             }
-            let mut empty: &mut [u8] = &mut [];
+            let mut empty = SliceBuffRead::new(&[]);
             let (tx, rx) = handle
                 .accept_async(&mut empty, RingPrepare::new(params.ring_cap))
                 .await?;
@@ -310,7 +311,7 @@ pub async fn run_phase(
             if let Some(reason) = handle.abort_reason() {
                 failures.push(format!("子流 dock={raw} 建流即被中止：{reason:?}"));
             }
-            let mut empty: &mut [u8] = &mut [];
+            let mut empty = SliceBuffRead::new(&[]);
             crate::trace_!("子流 remote_dock={raw}：开始 accept");
             let (tx, rx) = handle
                 .accept_async(&mut empty, RingPrepare::new(params.ring_cap))
