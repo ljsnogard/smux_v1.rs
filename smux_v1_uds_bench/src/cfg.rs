@@ -69,12 +69,11 @@ impl<W, R> BenchCfg<W, R> {
     }
 }
 
-impl<W, R> TrMuxConfig for BenchCfg<W, R>
+impl<W, R> TrMuxConfig<u8> for BenchCfg<W, R>
 where
     W: TrBuffWrite<u8> + TrBuffFlush<u8> + TrProducerState + 'static,
     R: TrBuffRead<u8> + TrConsumerState + 'static,
 {
-    type Data = u8;
     type Dock = Dock;
 }
 

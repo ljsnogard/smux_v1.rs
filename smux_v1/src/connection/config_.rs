@@ -1,6 +1,7 @@
 //! 复用连接的资源策略 [`TrConnCfg`]。
 //!
-//! 上游 [`abs_smux::conf::TrMuxConfig`] 只剩 `Data` / `Dock` 两个类型；本 trait 补上
+//! 上游 [`abs_smux::conf::TrMuxConfig`] 的数据元素类型是自由参数 `T`（本 crate 固定为
+//! `u8`），另只有 `Dock` 关联类型；本 trait 补上
 //! 连接内部还需要、但上游不关心的几样东西：内部结构使用的分配器、流控策略、两条传输
 //! 半边，以及运行时值。公开类型因此只需要 `MuxConnection<C>` 一个参数。
 //!
@@ -204,7 +205,7 @@ pub const K_TRANSPORT_RING_CAPACITY: usize = 64usize * 1024usize;
 /// 测试配置可以换成假运行时值。
 pub trait TrConnCfg
 where
-    Self: TrMuxConfig<Data = u8, Dock = Dock> + 'static,
+    Self: TrMuxConfig<u8, Dock = Dock> + 'static,
 {
     /// **运行时值**：提供「现在几点」（[`TrClock`]）与「怎么等」（[`TrDelay`]）。
     ///
@@ -524,13 +525,12 @@ where
     }
 }
 
-impl<W, R, M, P, Rt> TrMuxConfig for DefaultConnCfg<W, R, M, P, Rt>
+impl<W, R, M, P, Rt> TrMuxConfig<u8> for DefaultConnCfg<W, R, M, P, Rt>
 where
     W: TrBuffWrite<u8> + 'static,
     R: TrBuffRead<u8> + 'static,
     P: TrFlowCtrlPolicy + 'static,
 {
-    type Data = u8;
     type Dock = Dock;
 }
 
@@ -682,13 +682,12 @@ where
     }
 }
 
-impl<W, R, M, P, Rt> TrMuxConfig for CurrentConnCfg<W, R, M, P, Rt>
+impl<W, R, M, P, Rt> TrMuxConfig<u8> for CurrentConnCfg<W, R, M, P, Rt>
 where
     W: TrBuffWrite<u8> + 'static,
     R: TrBuffRead<u8> + 'static,
     P: TrFlowCtrlPolicy + 'static,
 {
-    type Data = u8;
     type Dock = Dock;
 }
 

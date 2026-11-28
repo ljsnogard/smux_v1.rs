@@ -35,7 +35,6 @@
 use crate::common::AcceptAsyncClosureExt;
 use abs_smux::conn::{TrChannelListener, TrConnection, TrDockBinding};
 use buffex::x_deps::abs_buff::{
-    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -169,13 +168,13 @@ pub async fn run_closed_ring_spin_scenario_<RA, WA, RB, WB, S, RT>(
         .expect("A 侧绑定 Q 应当成功");
 
     // 先按 P、Q 的顺序发起：B 侧的入向队列因此也是 P 在前（完成登记的键序同理）。
-    let mut empty = SliceBuffRead::new(&[]);
+    let empty: &[u8] = &[];
     let mut handle_p = binding_p
-        .open_channel_async(listener_dock, &mut empty)
+        .open_channel_async(listener_dock, empty)
         .await
         .expect("A 侧发起 P 应当成功");
     let mut handle_q = binding_q
-        .open_channel_async(listener_dock, &mut empty)
+        .open_channel_async(listener_dock, empty)
         .await
         .expect("A 侧发起 Q 应当成功");
 
@@ -184,30 +183,30 @@ pub async fn run_closed_ring_spin_scenario_<RA, WA, RB, WB, S, RT>(
     // （它同时就是 B 向 A 通告的接收窗口）。
     let (opened_p, accepted_p) = join!(
         async {
-            let mut welcome = SliceBuffRead::new(&[]);
-            handle_p.accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_RING), crate::common::make_channel_buff_with_(K_RING))).await
+            let welcome: &[u8] = &[];
+            handle_p.accept_async_closure(welcome, || (crate::common::make_channel_buff_with_(K_RING), crate::common::make_channel_buff_with_(K_RING))).await
         },
         async {
             let mut incoming = listener_b
                 .income_async()
                 .await
                 .expect("B 侧应当取到 P 的入向请求");
-            let mut welcome = SliceBuffRead::new(&[]);
-            incoming.accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_WINDOW), crate::common::make_channel_buff_with_(K_WINDOW))).await
+            let welcome: &[u8] = &[];
+            incoming.accept_async_closure(welcome, || (crate::common::make_channel_buff_with_(K_WINDOW), crate::common::make_channel_buff_with_(K_WINDOW))).await
         },
     );
     let (opened_q, accepted_q) = join!(
         async {
-            let mut welcome = SliceBuffRead::new(&[]);
-            handle_q.accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_RING), crate::common::make_channel_buff_with_(K_RING))).await
+            let welcome: &[u8] = &[];
+            handle_q.accept_async_closure(welcome, || (crate::common::make_channel_buff_with_(K_RING), crate::common::make_channel_buff_with_(K_RING))).await
         },
         async {
             let mut incoming = listener_b
                 .income_async()
                 .await
                 .expect("B 侧应当取到 Q 的入向请求");
-            let mut welcome = SliceBuffRead::new(&[]);
-            incoming.accept_async_closure(&mut welcome, || (crate::common::make_channel_buff_with_(K_WINDOW), crate::common::make_channel_buff_with_(K_WINDOW))).await
+            let welcome: &[u8] = &[];
+            incoming.accept_async_closure(welcome, || (crate::common::make_channel_buff_with_(K_WINDOW), crate::common::make_channel_buff_with_(K_WINDOW))).await
         },
     );
 

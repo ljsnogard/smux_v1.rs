@@ -66,7 +66,6 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
 use buffex::x_deps::abs_buff::{
-    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -238,12 +237,11 @@ where
     }
 }
 
-impl<W, R, RT> TrMuxConfig for CountMuxConfig<W, R, RT>
+impl<W, R, RT> TrMuxConfig<u8> for CountMuxConfig<W, R, RT>
 where
     W: TrBuffWrite<u8> + TrBuffFlush<u8> + TrProducerState + 'static,
     R: TrBuffRead<u8> + TrConsumerState + 'static,
 {
-    type Data = u8;
     type Dock = Dock;
 }
 
@@ -537,9 +535,9 @@ where
         arm_();
         let g_before = global_usage_();
         let i_before = injected_usage_();
-        let mut message = SliceBuffRead::new(&[]);
+        let message: &[u8] = &[];
         let mut handle = binding_a
-            .open_channel_async(dock_bs[index], &mut message)
+            .open_channel_async(dock_bs[index], message)
             .await
             .expect("A 侧发起子流应当成功");
         // 两侧的最终裁决必须**并发**推进：主动方的 `OPEN` 是在 `accept` 里发出的，
@@ -547,9 +545,9 @@ where
         let listener = &mut listeners_b[index];
         let (opened, accepted) = join!(
             async {
-                let mut welcome = SliceBuffRead::new(&[]);
+                let welcome: &[u8] = &[];
                 handle
-                    .accept_async_closure(&mut welcome, || {
+                    .accept_async_closure(welcome, || {
                         let make = || {
                             Owned::new_uninit_slice(common::K_CHANNEL_CAPACITY, CountingAlloc)
                         };
@@ -562,9 +560,9 @@ where
                     .income_async()
                     .await
                     .expect("B 侧应当取到入向请求");
-                let mut welcome = SliceBuffRead::new(&[]);
+                let welcome: &[u8] = &[];
                 incoming
-                    .accept_async_closure(&mut welcome, || {
+                    .accept_async_closure(welcome, || {
                         let make = || {
                             Owned::new_uninit_slice(common::K_CHANNEL_CAPACITY, CountingAlloc)
                         };

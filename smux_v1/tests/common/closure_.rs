@@ -2,7 +2,10 @@
 //! [`ClosurePrepare`]，并给出 `accept` / `accept_async_closure` 的扩展 trait。
 
 use core::{alloc::AllocatorClone, mem::MaybeUninit};
-use buffex::x_deps::abs_buff::TrBuffRead;
+use buffex::x_deps::abs_buff::{
+    TrBuffRead,
+    convert::{IntoBuffRead, IntoBuffTryRead},
+};
 use abs_smux::{
     chan::{RingBuffAlloc, TrChannelHandle, TrPrepareRing},
     conn::TrDockBinding,
@@ -55,11 +58,12 @@ where
 {
     async fn accept_async_closure<'f, R, B, F>(
         &'f mut self,
-        welcome: &'f mut R,
+        welcome: R,
         prepare: F,
     ) -> Result<(ChannelTx<C>, ChannelRx<C>), HandleError>
     where
-        R: 'f + TrBuffRead<u8>,
+        R: 'f + IntoBuffRead<u8> + IntoBuffTryRead<u8>,
+        <R as IntoBuffTryRead<u8>>::IntoBuff: TrBuffRead<u8> + 'f,
         B: 'static + Send + Sync
             + TrUnique<Item = [MaybeUninit<u8>]>
             + TrAllocBy<Alloc: AllocatorClone>,
@@ -72,11 +76,12 @@ where
 {
     async fn accept_async_closure<'f, R, B, F>(
         &'f mut self,
-        welcome: &'f mut R,
+        welcome: R,
         prepare: F,
     ) -> Result<(ChannelTx<C>, ChannelRx<C>), HandleError>
     where
-        R: 'f + TrBuffRead<u8>,
+        R: 'f + IntoBuffRead<u8> + IntoBuffTryRead<u8>,
+        <R as IntoBuffTryRead<u8>>::IntoBuff: TrBuffRead<u8> + 'f,
         B: 'static + Send + Sync
             + TrUnique<Item = [MaybeUninit<u8>]>
             + TrAllocBy<Alloc: AllocatorClone>,
@@ -146,7 +151,7 @@ where
             + TrAllocBy<Alloc: AllocatorClone>,
         F: FnOnce() -> (B, B),
     {
-        <DockBinding<C> as TrTelegraphBinding<C>>::open_telegraph_async(
+        <DockBinding<C> as TrTelegraphBinding<C, u8>>::open_telegraph_async(
             self,
             TgClosurePrepare::new(prepare),
         )

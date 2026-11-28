@@ -50,7 +50,7 @@ use abs_smux::{
     chan::{TrChannelHalf, TrChannelHandle},
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
-use buffex::x_deps::abs_buff::{SliceBuffRead, TrBuffRead, TrBuffWrite};
+use buffex::x_deps::abs_buff::{TrBuffRead, TrBuffWrite};
 use futures::join;
 use mm_ptr::x_deps::abs_mm::CoreAlloc;
 use smux_v1::{
@@ -185,13 +185,13 @@ where
         .await
         .expect("B 侧建立 listener 应当成功");
 
-    let mut message = SliceBuffRead::new(&[]);
+    let message: &[u8] = &[];
     let mut handle_a = conn_a
         .bind_async(dock_a)
         .await
         .expect("A 侧绑定发起 dock 应当成功");
     let mut handle_a = handle_a
-        .open_channel_async(dock_b, &mut message)
+        .open_channel_async(dock_b, message)
         .await
         .expect("A 侧发起子流应当成功");
     // 两端的最终裁决必须**并发**：主动方的 `OPEN` 只在它自己的 `accept_async` 里发出，
@@ -201,9 +201,9 @@ where
     // 第一支发 A 的 `OPEN` 并等 B 的两条帧，第二支先取句柄、再发 B 的两条帧。
     let (accepted_a, accepted_b) = join!(
         async {
-            let mut welcome_a = SliceBuffRead::new(&[]);
+            let welcome_a: &[u8] = &[];
             handle_a
-                .accept_async_closure(&mut welcome_a, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
+                .accept_async_closure(welcome_a, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
                 .await
                 .expect("A 侧最终裁决子流应当成功")
         },
@@ -212,9 +212,9 @@ where
                 .income_async()
                 .await
                 .expect("B 侧应当取到入向建流请求");
-            let mut welcome_b = SliceBuffRead::new(&[]);
+            let welcome_b: &[u8] = &[];
             handle_b
-                .accept_async_closure(&mut welcome_b, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
+                .accept_async_closure(welcome_b, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
                 .await
                 .expect("B 侧接受子流应当成功")
         },
@@ -455,14 +455,14 @@ where
         .bind_async(dock_a)
         .await
         .expect("A 侧绑定发起 dock 应当成功");
-    let mut message = SliceBuffRead::new(&[]);
+    let message: &[u8] = &[];
     let mut handle_a = handle_a
-        .open_channel_async(dock_b, &mut message)
+        .open_channel_async(dock_b, message)
         .await
         .expect("A 侧本地登记应当成功");
-    let mut welcome_a = SliceBuffRead::new(&[]);
+    let welcome_a: &[u8] = &[];
     {
-        let accept_fut = handle_a.accept_async_closure(&mut welcome_a, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)));
+        let accept_fut = handle_a.accept_async_closure(welcome_a, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)));
         futures::pin_mut!(accept_fut);
         // 先推几轮让 `OPEN` 发出去并进入等待。
         for _ in 0..8 {
@@ -525,13 +525,13 @@ where
         .bind_async(dock_a)
         .await
         .expect("A 侧绑定发起 dock 应当成功");
-    let mut message = SliceBuffRead::new(&[]);
+    let message: &[u8] = &[];
     let mut handle_a = handle_a
-        .open_channel_async(dock_b, &mut message)
+        .open_channel_async(dock_b, message)
         .await
         .expect("A 侧本地登记应当成功");
-    let mut welcome_a = SliceBuffRead::new(&[]);
-    let accept_a = handle_a.accept_async_closure(&mut welcome_a, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)));
+    let welcome_a: &[u8] = &[];
+    let accept_a = handle_a.accept_async_closure(welcome_a, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)));
     futures::pin_mut!(accept_a);
 
     // ① A 发 `OPEN`、B 取到入向句柄：两者竞速，B 一侧先完成。
@@ -565,9 +565,9 @@ where
     }
 
     // ③ B 之后才裁决：超时结果直接交给调用方。
-    let mut welcome_b = SliceBuffRead::new(&[]);
+    let welcome_b: &[u8] = &[];
     match handle_b
-        .accept_async_closure(&mut welcome_b, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
+        .accept_async_closure(welcome_b, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
         .await
     {
         Result::Err(HandleError::Mux(MuxError::IdleTimeout)) => {}
@@ -622,17 +622,17 @@ where
         .bind_async(dock_a)
         .await
         .expect("A 侧绑定发起 dock 应当成功");
-    let mut message = SliceBuffRead::new(&[]);
+    let message: &[u8] = &[];
     let mut handle_a = handle_a
-        .open_channel_async(dock_b, &mut message)
+        .open_channel_async(dock_b, message)
         .await
         .expect("A 侧本地登记应当成功");
-    let mut welcome_a = SliceBuffRead::new(&[]);
+    let welcome_a: &[u8] = &[];
     let (outcome_a, outcome_b) = join!(
         async {
             // A：发 `OPEN` 并等裁决（B 取消后回 `REJECT` ⇒ 这里得到 `Refused`）。
             handle_a
-                .accept_async_closure(&mut welcome_a, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
+                .accept_async_closure(welcome_a, || (crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY), crate::common::make_channel_buff_with_(K_CHANNEL_CAPACITY)))
                 .await
         },
         async {
@@ -641,12 +641,12 @@ where
                 .income_async()
                 .await
                 .expect("B 侧应当取到入向建流请求");
-            let mut welcome_b = SliceBuffRead::new(&[]);
+            let welcome_b: &[u8] = &[];
             let tx_buff = SmokeBuff::new_uninit_slice(K_CHANNEL_CAPACITY, CoreAlloc);
             let rx_buff = SmokeBuff::new_uninit_slice(K_CHANNEL_CAPACITY, CoreAlloc);
             let prep = ClosurePrepare::new(move || (tx_buff, rx_buff));
             let outcome = handle_b
-                .accept_async(&mut welcome_b, prep)
+                .accept_async(welcome_b, prep)
                 .may_cancel_with(CancelledToken)
                 .await;
             assert_eq!(

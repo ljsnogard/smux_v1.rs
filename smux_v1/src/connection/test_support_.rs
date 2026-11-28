@@ -111,8 +111,7 @@ pub(crate) struct TestMuxConfig_;
 /// [`DefaultPolicy`] 是 ZST；取静态引用即可满足 `TrMuxConfig::policy`。
 static TEST_POLICY_: DefaultPolicy = DefaultPolicy;
 
-impl TrMuxConfig for TestMuxConfig_ {
-    type Data = u8;
+impl TrMuxConfig<u8> for TestMuxConfig_ {
     type Dock = crate::connection::Dock;
 }
 

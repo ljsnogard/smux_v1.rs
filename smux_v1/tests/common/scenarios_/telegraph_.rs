@@ -77,7 +77,7 @@ fn take_datagram_<'a, C, S>(mut dg: RecvDatagram<'a, S>) -> (Dock, std::vec::Vec
 where
     C: TrConnCfg,
     S: TrSegmRef<'a, u8>,
-    RecvDatagram<'a, S>: TrRecvDatagram<'a, C>,
+    RecvDatagram<'a, S>: TrRecvDatagram<'a, C, u8>,
 {
     let remote = dg.remote_dock();
     let len = dg.least_count();

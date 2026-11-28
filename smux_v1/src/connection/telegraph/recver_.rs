@@ -104,7 +104,7 @@ where
     }
 }
 
-impl<C> TrDatagramRecver<C> for Receiver<C>
+impl<C> TrDatagramRecver<C, u8> for Receiver<C>
 where
     C: TrConnCfg,
 {

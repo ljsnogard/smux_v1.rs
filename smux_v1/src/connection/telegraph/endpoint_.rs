@@ -118,7 +118,7 @@ pub enum DemandErr {
     TooLong,
 }
 
-impl<C> TrTelegraphBinding<C> for DockBinding<C>
+impl<C> TrTelegraphBinding<C, u8> for DockBinding<C>
 where
     C: TrConnCfg,
 {
@@ -128,10 +128,10 @@ where
     where
         Self: 'f,
         B: 'static
-            + TrUnique<Item = [MaybeUninit<C::Data>]>
+            + TrUnique<Item = [MaybeUninit<u8>]>
             + TrAllocBy<Alloc: AllocatorClone>
             + Send + Sync,
-        P: TrPrepareRing<B, C::Data>;
+        P: TrPrepareRing<B, u8>;
 
     fn open_telegraph_async<'f, B, P>(
         &'f mut self,
@@ -139,10 +139,10 @@ where
     ) -> Self::OpenTelegraphAsync<'f, B, P>
     where
         B: 'static
-            + TrUnique<Item = [MaybeUninit<C::Data>]>
+            + TrUnique<Item = [MaybeUninit<u8>]>
             + TrAllocBy<Alloc: AllocatorClone>
             + Send + Sync,
-        P: TrPrepareRing<B, C::Data>,
+        P: TrPrepareRing<B, u8>,
     {
         // **先同步建环**：`P` 与 `B` 因此都不进 future 的类型（与 channel 的
         // `accept_async` 同一形状）。建环失败在这里就定局，step 只处理结果。
@@ -213,7 +213,7 @@ where
     }
 }
 
-impl<C> TrTelegraph<C> for Telegraph<C>
+impl<C> TrTelegraph<C, u8> for Telegraph<C>
 where
     C: TrConnCfg,
 {

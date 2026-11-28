@@ -14,22 +14,23 @@ use crate::{
     x_deps::abs_cancel,
 };
 
-pub trait TrTelegraphBinding<C>
+pub trait TrTelegraphBinding<C, T>
 where
-    C: TrMuxConfig,
-    Self: TrDockBinding<C>,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
+    Self: TrDockBinding<C, T>,
 {
-    type Telegraph: TrTelegraph<C>;
+    type Telegraph: TrTelegraph<C, T>;
 
     type OpenTelegraphAsync<'f, B, P>: TrMayCancel<'f, MayCancelOutput =
         Result<Self::Telegraph, Self::Err>>
     where
         Self: 'f,
         B: 'static
-            + TrUnique<Item = [MaybeUninit<C::Data>]>
+            + TrUnique<Item = [MaybeUninit<T>]>
             + TrAllocBy<Alloc: AllocatorClone>
             + Send + Sync,
-        P: TrPrepareRing<B, C::Data>;
+        P: TrPrepareRing<B, T>;
 
     /// 在本 binding 的 dock 上开一条数据报端点，并固定**默认对端地址**。
     ///
@@ -47,19 +48,20 @@ where
     ) -> Self::OpenTelegraphAsync<'f, B, P>
     where
         B: 'static
-            + TrUnique<Item = [MaybeUninit<C::Data>]>
+            + TrUnique<Item = [MaybeUninit<T>]>
             + TrAllocBy<Alloc: AllocatorClone>
             + Send
             + Sync,
-        P: TrPrepareRing<B, C::Data>;
+        P: TrPrepareRing<B, T>;
 }
 
 
 /// 用户接收到的数据报报文
-pub trait TrRecvDatagram<'a, C>
+pub trait TrRecvDatagram<'a, C, T>
 where
-    C: TrMuxConfig,
-    Self: TrSegmRef<'a, C::Data>,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
+    Self: TrSegmRef<'a, T>,
 {
     fn remote_dock(&self) -> C::Dock;
 }
@@ -86,18 +88,19 @@ where
 /// 装不下就**整条丢弃**（不做截断、不做重传）。
 ///
 /// [`TrDockBinding::open_telegraph_async`]: crate::conn::TrDockBinding::open_telegraph_async
-pub trait TrTelegraph<C>
+pub trait TrTelegraph<C, T>
 where
-    C: TrMuxConfig,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
 {
     /// 收发两个方向共用的错误类型（连接级失败须能经它回传）。
     type Err: core::error::Error;
 
     /// 发送半边。
-    type Sender: TrDatagramSender<C, Err = Self::Err>;
+    type Sender: TrDatagramSender<C, T, Err = Self::Err>;
 
     /// 接收半边。
-    type Recver: TrDatagramRecver<C, Err = Self::Err>;
+    type Recver: TrDatagramRecver<C, T, Err = Self::Err>;
 
     /// 本端 dock（两个方向共享同一个身份）。
     fn local_dock(&self) -> C::Dock;
@@ -114,9 +117,10 @@ where
 /// 实现 [`TrBuffWrite`]，因此「写数据」本身是普通的缓冲写入（[`TrBuffWrite::write_async`]）；
 /// [`TrTelegraphTx::send_async`] 才是**提交**：把环里已写、尚未提交的字节定成**一条**
 /// 报文。
-pub trait TrDatagramSender<C>
+pub trait TrDatagramSender<C, T>
 where
-    C: TrMuxConfig,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
 {
     /// 发送 / 提交方向的错误类型。
     type Err: core::error::Error;
@@ -126,7 +130,7 @@ where
 
     /// [`TrTelegraphTx::send_async`] 的返回 future。
     type SendAsync<'f>: TrMayCancel<'f, MayCancelOutput =
-        Result<usize, <Self as TrDatagramSender<C>>::Err>>
+        Result<usize, <Self as TrDatagramSender<C, T>>::Err>>
     where
         Self: 'f;
 
@@ -163,11 +167,12 @@ where
 ///
 /// 实现 [`TrBuffRead`]，因此「读数据」本身是普通的缓冲读取
 /// （[`TrBuffRead::read_async`] / `TrBuffTryRead::try_read`）。
-pub trait TrDatagramRecver<C>
+pub trait TrDatagramRecver<C, T>
 where
-    C: TrMuxConfig,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
 {
-    type DataGram<'f>: TrRecvDatagram<'f, C> where Self: 'f;
+    type DataGram<'f>: TrRecvDatagram<'f, C, T> where Self: 'f;
 
     /// 接收方向的错误类型。
     type Err: core::error::Error;
@@ -177,7 +182,7 @@ where
 
     /// [`TrTelegraphRx::recv_async`] 的返回 future。
     type RecvAsync<'f>: TrMayCancel<'f, MayCancelOutput =
-        Result<Self::DataGram<'f>, <Self as TrDatagramRecver<C>>::Err>>
+        Result<Self::DataGram<'f>, <Self as TrDatagramRecver<C, T>>::Err>>
     where
         Self: 'f;
 

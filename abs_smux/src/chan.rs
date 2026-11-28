@@ -7,6 +7,7 @@ use core::{
 use abs_buff::{
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrConsumerState, TrProducerState},
+    convert::{IntoBuffRead, IntoBuffTryRead},
 };
 use abs_cancel::TrMayCancel;
 use abs_mm::res_man::{TrAllocBy, TrUnique};
@@ -18,9 +19,10 @@ use crate::{
 
 /// 远端将要建立 channel 但仍未完成时的半建立 channel。用于传递额外
 /// 信息（如协商结果）以及供本端裁决是否最终建立 channel
-pub trait TrChannelHandle<C>
+pub trait TrChannelHandle<C, T>
 where
-    C: TrMuxConfig,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
 {
     type Err: core::error::Error;
 
@@ -28,8 +30,8 @@ where
     // Acceptance
     // -- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 
-    type Tx: TrChannelTx<C>;
-    type Rx: TrChannelRx<C>;
+    type Tx: TrChannelTx<C, T>;
+    type Rx: TrChannelRx<C, T>;
 
     /// 最终裁决：把**调用方当场交出的**那块 ring 内存接成两条环。
     ///
@@ -40,11 +42,11 @@ where
         Result<(Self::Tx, Self::Rx), Self::Err>>
     where
         Self: 'f,
-        R: 'f + TrBuffRead<C::Data>,
+        R: 'f + TrBuffRead<T>,
         B: 'static + Send + Sync
-            + TrUnique<Item = [MaybeUninit<C::Data>]>
+            + TrUnique<Item = [MaybeUninit<T>]>
             + TrAllocBy<Alloc: AllocatorClone>,
-        P: TrPrepareRing<B, C::Data>;
+        P: TrPrepareRing<B, T>;
 
     /// 发送同意建立 channel 的欢迎信息，并最终裁决。
     ///
@@ -54,26 +56,22 @@ where
     /// [`TrDockBinding::open_channel_async`](crate::conn::TrDockBinding::open_channel_async)
     /// 给出），实现应当忽略这个参数。
     ///
-    /// # 切片调用点
-    ///
-    /// 上游 `abs_buff` 不再为切片直接实现 `TrBuffRead`；`welcome` 是**读源**，要传
-    /// 一次性切片时请先包成 [`SliceBuffRead`](abs_buff::SliceBuffRead)：
-    ///
-    /// ```ignore
-    /// let mut welcome = abs_buff::SliceBuffRead::new(b"hi");
-    /// handle.accept_async(&mut welcome, prepare).await?;
-    /// ```
+    /// `welcome` 按值接受 [`IntoBuffRead`]（与 `open_channel_async` 的 `message`
+    /// 同形）：`&[u8]` / `&mut [u8]` 可直接传入，一次性消息无需在调用点手工包装。
+    /// 实现会在创建 future 之前完成转换，关联类型 `AcceptAsync` 的参数 `R` 因此
+    /// 是**转换后的缓冲类型**。
     fn accept_async<'f, R, B, P>(
         &'f mut self,
-        welcome: &'f mut R,
+        welcome: R,
         prepare: P,
-    ) -> Self::AcceptAsync<'f, R, B, P>
+    ) -> Self::AcceptAsync<'f, <R as IntoBuffTryRead<T>>::IntoBuff, B, P>
     where
-        R: 'f + TrBuffRead<C::Data>,
+        R: 'f + IntoBuffRead<T> + IntoBuffTryRead<T>,
+        <R as IntoBuffTryRead<T>>::IntoBuff: TrBuffRead<T> + 'f,
         B: 'static + Send + Sync
-            + TrUnique<Item = [MaybeUninit<C::Data>]>
+            + TrUnique<Item = [MaybeUninit<T>]>
             + TrAllocBy<Alloc: AllocatorClone>,
-        P: TrPrepareRing<B, C::Data>;
+        P: TrPrepareRing<B, T>;
 
     // -- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
     // -- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
@@ -82,7 +80,7 @@ where
         Result<usize, Self::Err>>
     where
         Self: 'f,
-        R: 'f + TrBuffRead<C::Data>;
+        R: 'f + TrBuffRead<T>;
 
     /// 发送拒绝建立 channel 的消息及理由
     fn reject_async<'f, R>(
@@ -90,7 +88,7 @@ where
         reason: &'f mut R,
     ) -> Self::RejectAsync<'f, R>
     where
-        R: TrBuffRead<C::Data>;
+        R: TrBuffRead<T>;
 
     // -- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
     // Pending message
@@ -100,7 +98,7 @@ where
         Result<usize, Self::Err>>
     where
         Self: 'f,
-        W: 'f + TrBuffWrite<C::Data>;
+        W: 'f + TrBuffWrite<T>;
 
     /// 读对端在建流阶段随 `OPEN` / `ACCEPT` 带来的 message。
     ///
@@ -128,12 +126,13 @@ where
     /// 本方法把 `68 69` 写进 `sink` 并返回 `2`。
     fn read_message_async<'f, W>(&'f mut self, sink: &'f mut W) -> Self::MessageAsync<'f, W>
     where
-        W: 'f + TrBuffWrite<C::Data>;
+        W: 'f + TrBuffWrite<T>;
 }
 
-pub trait TrChannelHalf<C>
+pub trait TrChannelHalf<C, T>
 where
-    C: TrMuxConfig,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
 {
     fn local_dock(&self) -> C::Dock;
 
@@ -144,16 +143,18 @@ where
     fn is_rx_closed(&self) -> bool;
 }
 
-pub trait TrChannelTx<C>
+pub trait TrChannelTx<C, T>
 where
-    C: TrMuxConfig,
-    Self: TrBuffFlush<C::Data> + TrProducerState + TrChannelHalf<C>,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
+    Self: TrBuffFlush<T> + TrProducerState + TrChannelHalf<C, T>,
 {}
 
-pub trait TrChannelRx<C>
+pub trait TrChannelRx<C, T>
 where
-    C: TrMuxConfig,
-    Self: TrBuffRead<C::Data> + TrConsumerState + TrChannelHalf<C>,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
+    Self: TrBuffRead<T> + TrConsumerState + TrChannelHalf<C, T>,
 {
     type CloseAsync<'f>: TrMayCancel<'f, MayCancelOutput =
         Result<(), Self::Err>>

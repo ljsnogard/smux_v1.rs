@@ -145,12 +145,11 @@ impl<W, R, RT> SmokeMuxConfig<W, R, RT> {
 /// [`DefaultPolicy`] 是 ZST；取静态引用即可满足 `TrConnCfg::policy`。
 static SMOKE_POLICY: DefaultPolicy = DefaultPolicy;
 
-impl<W, R, RT> TrMuxConfig for SmokeMuxConfig<W, R, RT>
+impl<W, R, RT> TrMuxConfig<u8> for SmokeMuxConfig<W, R, RT>
 where
     W: TrBuffWrite<u8> + TrBuffFlush<u8> + TrProducerState + 'static,
     R: TrBuffRead<u8> + TrConsumerState + 'static,
 {
-    type Data = u8;
     type Dock = Dock;
 }
 
@@ -236,12 +235,11 @@ impl<W, R, RT> FlowCtrlConfig<W, R, RT> {
     }
 }
 
-impl<W, R, RT> TrMuxConfig for FlowCtrlConfig<W, R, RT>
+impl<W, R, RT> TrMuxConfig<u8> for FlowCtrlConfig<W, R, RT>
 where
     W: TrBuffWrite<u8> + TrBuffFlush<u8> + TrProducerState + 'static,
     R: TrBuffRead<u8> + TrConsumerState + 'static,
 {
-    type Data = u8;
     type Dock = Dock;
 }
 

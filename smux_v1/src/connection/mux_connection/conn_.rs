@@ -434,7 +434,7 @@ where
     }
 }
 
-impl<C> TrConnection for MuxConnection<C>
+impl<C> TrConnection<u8> for MuxConnection<C>
 where
     C: TrConnCfg,
 {
@@ -448,7 +448,7 @@ where
 
     fn bind_async<'f>(
         &'f self,
-        local_dock: <Self::Config as TrMuxConfig>::Dock,
+        local_dock: <Self::Config as TrMuxConfig<u8>>::Dock,
     ) -> Self::BindAsync<'f> {
         MuxBindAsync::new(self, local_dock)
     }

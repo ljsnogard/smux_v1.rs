@@ -27,7 +27,7 @@
 //! 里并发开 `K_CROSS_THREAD_CHANNELS` 条子流，主线程串行 `income_async` 收齐句柄、
 //! 再并发完成收发与半关闭。
 
-use buffex::x_deps::abs_buff::{SliceBuffRead, TrBuffRead, TrBuffWrite};
+use buffex::x_deps::abs_buff::{TrBuffRead, TrBuffWrite};
 use abs_smux::{
     chan::TrChannelHalf,
     conn::{TrChannelListener, TrConnection, TrDockBinding},
@@ -166,9 +166,9 @@ where
                 dock,
                 "被动方的 local_dock 应当是监听 dock（镜像语义）"
             );
-            let mut welcome = SliceBuffRead::new(&[]);
+            let welcome: &[u8] = &[];
             let (tx, mut rx) = handle
-                .accept_async_closure(&mut welcome, || {
+                .accept_async_closure(welcome, || {
                     (make_channel_buff_(), make_channel_buff_())
                 })
                 .await
@@ -221,14 +221,14 @@ pub async fn worker_body_(conn: CrossThreadConn, n: usize) -> Result<(), String>
                 .bind_async(local)
                 .await
                 .map_err(|e| format!("第 {index} 条子流 bind({local:?}) 失败：{e:?}"))?;
-            let mut message = SliceBuffRead::new(&[]);
+            let message: &[u8] = &[];
             let mut handle = binding
-                .open_channel_async(remote, &mut message)
+                .open_channel_async(remote, message)
                 .await
                 .map_err(|e| format!("第 {index} 条子流 open 失败：{e:?}"))?;
-            let mut welcome = SliceBuffRead::new(&[]);
+            let welcome: &[u8] = &[];
             let (tx, mut rx) = handle
-                .accept_async_closure(&mut welcome, || {
+                .accept_async_closure(welcome, || {
                     (make_channel_buff_(), make_channel_buff_())
                 })
                 .await

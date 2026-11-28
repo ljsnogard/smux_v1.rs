@@ -14,7 +14,6 @@
 //!
 //! 运行：`cargo run --example active_passive`
 
-use smux_v1::x_deps::abs_buff::SliceBuffRead;
 use core::mem::MaybeUninit;
 
 use abs_art::TrLocalScope;
@@ -167,11 +166,11 @@ async fn active(
     let remote_dock = Dock::new(1);
     let mut binding = conn.bind_async(local_dock).await?;
 
-    let mut invitation = SliceBuffRead::new(b"Hi, SMUX!");
-    let mut ch = binding.open_channel_async(remote_dock, &mut invitation).await?;
-    let mut welcome = SliceBuffRead::new(&[]);
+    let invitation: &[u8] = b"Hi, SMUX!";
+    let mut ch = binding.open_channel_async(remote_dock, invitation).await?;
+    let welcome: &[u8] = &[];
     let (mut tx, _rx) = ch
-        .accept_async(&mut welcome, DemoRing_::new(K_RING_CAP))
+        .accept_async(welcome, DemoRing_::new(K_RING_CAP))
         .await?;
 
     tx.write_all(b"hello").await?;
@@ -212,9 +211,9 @@ async fn passive(
         .listen_async_default().await?; // 开始收建流请求
 
     let mut incoming = listener.income_async().await?;
-    let mut welcome = SliceBuffRead::new(&[]);
+    let welcome: &[u8] = &[];
     let (_tx, mut rx) = incoming
-        .accept_async(&mut welcome, DemoRing_::new(K_RING_CAP))
+        .accept_async(welcome, DemoRing_::new(K_RING_CAP))
         .await?;
 
     let mut buf = [0u8; 5];

@@ -79,7 +79,7 @@
 //!
 //! ## F6 ✅ 异步读写与显式收尾都在 `abs_smux` 的契约里
 //!
-//! `TrChannelTx` 的 supertrait 是 `TrBuffFlush<C::Data> + TrProducerState +
+//! `TrChannelTx` 的 supertrait 是 `TrBuffFlush<u8> + TrProducerState +
 //! TrChannelHalf`，而 `TrBuffFlush: TrBuffWrite: TrBuffTryWrite`——因此**异步写**与
 //! 「冲 / 封口」都在契约里；`TrChannelRx` 是 `TrBuffRead + TrConsumerState +
 //! TrChannelHalf`，并自带 `close_async`（关闭接收方向并等 `CLOSE(RESET)` 上线）。
@@ -142,7 +142,7 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
     dock::TrDock,
 };
-use buffex::x_deps::abs_buff::{SliceBuffRead, TrBuffRead, TrBuffWrite};
+use buffex::x_deps::abs_buff::{TrBuffRead, TrBuffWrite};
 use smux_v1::{
     connection::{
         BindError, ChannelListener, ChannelRx, ChannelTx, Dock, DockBinding, MuxConnection,
@@ -306,15 +306,15 @@ where
         .await
         .expect("客户端绑定临时 dock 应当成功");
     // 【F7 ⚠️】开场消息当前没有消费者，这里按空载荷建流，业务数据走 channel。
-    let mut message = SliceBuffRead::new(&[]);
+    let message: &[u8] = &[];
     let mut handle = binding
-        .open_channel_async(service_dock, &mut message)
+        .open_channel_async(service_dock, message)
         .await
         .expect("客户端发起子流应当成功");
     // 最终裁决：给出本条子流的两块缓冲（本端接收窗口由此容量算出），此后才发 `OPEN`。
-    let mut welcome = SliceBuffRead::new(&[]);
+    let welcome: &[u8] = &[];
     let (tx, rx) = handle
-        .accept_async_closure(&mut welcome, || {
+        .accept_async_closure(welcome, || {
             (common::make_channel_buff_(), common::make_channel_buff_())
         })
         .await
@@ -399,9 +399,9 @@ where
             let remote = handle.remote_dock();
             // `welcome` 的契约在 `abs_smux` 里是 `TrBuffWrite`（「由库写入应用
             // 缓冲」），与「把欢迎信息发给对端」方向相反，语义存疑；本轮按空载荷发出。
-            let mut welcome = SliceBuffRead::new(&[]);
+            let welcome: &[u8] = &[];
             let (tx, rx) = handle
-                .accept_async_closure(&mut welcome, || {
+                .accept_async_closure(welcome, || {
                     (common::make_channel_buff_(), common::make_channel_buff_())
                 })
                 .await
@@ -660,7 +660,7 @@ fn probe_write_code_against_mux_error_(err: MuxError) -> ErrClass_ {
 /// 【F9 ✅ 探针】同一段代码也可以直接吃**连接的关联错误类型**。
 #[allow(dead_code)]
 fn probe_classify_connection_error_<RT>(
-    err: <Mux<RT> as TrConnection>::Err,
+    err: <Mux<RT> as TrConnection<u8>>::Err,
 ) -> ErrClass_
 where
     RT: common::TrSmokeRt,

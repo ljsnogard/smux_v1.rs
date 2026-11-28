@@ -94,7 +94,7 @@ where
     }
 }
 
-impl<C> TrChannelListener<C> for ChannelListener<C>
+impl<C> TrChannelListener<C, u8> for ChannelListener<C>
 where
     C: TrConnCfg,
 {

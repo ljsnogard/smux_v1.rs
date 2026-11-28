@@ -11,7 +11,7 @@
 //!    调用方当场交出，本 demo 在 `transport.rs` 里按 `--ring-cap` 与 `CoreAlloc`
 //!    分配。连接级帧暂存本版已经不存在（连接直接驱动传输适配器，适配器自带缓冲）。
 //!
-//! 形状与测试侧逐项对应：`Data = u8`、`Dock = Dock`、`Policy = DefaultPolicy`、
+//! 形状与测试侧逐项对应：`TrMuxConfig<u8>`、`Dock = Dock`、`Policy = DefaultPolicy`、
 //! `AllocCfg = SingleConnAllocCfg`（内建实现，所有分配器用途都是 `CoreAlloc`）。
 //! **缓冲类型不在配置里**：子流环内存由调用方在 `accept_async` 当场交出（见
 //! `transport.rs` 的 `RingPrepare`）；传输两条半边自带缓冲。
@@ -70,12 +70,11 @@ impl<W, R> DemoCfg<W, R> {
     }
 }
 
-impl<W, R> TrMuxConfig for DemoCfg<W, R>
+impl<W, R> TrMuxConfig<u8> for DemoCfg<W, R>
 where
     W: TrBuffWrite<u8> + TrBuffFlush<u8> + TrProducerState + 'static,
     R: TrBuffRead<u8> + TrConsumerState + 'static,
 {
-    type Data = u8;
     type Dock = Dock;
 }
 

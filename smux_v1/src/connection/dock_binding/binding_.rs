@@ -3,7 +3,10 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use abs_buff::TrBuffRead;
+use abs_buff::{
+    TrBuffRead,
+    convert::{IntoBuffRead, IntoBuffTryRead},
+};
 use mm_ptr::Shared;
 use abs_cancel::TrCancellationToken;
 use abs_smux::{
@@ -171,7 +174,7 @@ where
     }
 }
 
-impl<C> TrDockBinding<C> for DockBinding<C>
+impl<C> TrDockBinding<C, u8> for DockBinding<C>
 where
     C: TrConnCfg,
 {
@@ -186,7 +189,7 @@ where
     type OpenChannelAsync<'f, M> = MuxOpenChannelAsync<'f, 'f, C, M>
     where
         Self: 'f,
-        M: 'f + TrBuffRead<C::Data>;
+        M: 'f + TrBuffRead<u8>;
 
     fn local_dock(&self) -> &C::Dock {
         &self.local_dock_
@@ -199,11 +202,13 @@ where
     fn open_channel_async<'f, M>(
         &'f mut self,
         remote_dock: C::Dock,
-        message: &'f mut M,
-    ) -> Self::OpenChannelAsync<'f, M>
+        message: M,
+    ) -> Self::OpenChannelAsync<'f, <M as IntoBuffTryRead<u8>>::IntoBuff>
     where
-        M: TrBuffRead<C::Data>,
+        M: 'f + IntoBuffRead<u8> + IntoBuffTryRead<u8>,
+        <M as IntoBuffTryRead<u8>>::IntoBuff: TrBuffRead<u8> + 'f,
     {
+        let message = message.into_buff_read();
         MuxOpenChannelAsync::new(self, remote_dock, message)
     }
 }
@@ -273,7 +278,7 @@ where
 async fn mux_open_channel_async_<'f, C, M, K>(
     binding: &'f mut DockBinding<C>,
     remote_dock: Dock,
-    message: &'f mut M,
+    mut message: M,
     cancel: K,
 ) -> Result<ChannelHandle<C>, BindingError>
 where
@@ -335,7 +340,7 @@ where
     let mut payload = payload_retain
         .try_owning()
         .expect("刚分配的 message 缓冲应当可独占");
-    let filled = read_available_into_slice_(message, &mut payload[..], cancel.child_token()).await;
+    let filled = read_available_into_slice_(&mut message, &mut payload[..], cancel.child_token()).await;
     if filled > cap {
         return Result::Err(BindingError::Mux(MuxError::FrameTooLarge));
     }

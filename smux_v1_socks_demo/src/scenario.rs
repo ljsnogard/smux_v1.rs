@@ -23,7 +23,6 @@ use core::mem::MaybeUninit;
 use std::time::Instant;
 
 use abs_buff::{
-    SliceBuffRead,
     Demand,
     buffer::{TrSegmRef, TrSegmView},
 };
@@ -269,18 +268,18 @@ pub async fn run_phase(
         for i in 0..params.streams {
             let local = Dock::new(params.base_dock + i as u32);
             let mut binding = conn.bind_async(local).await?;
-            let mut invitation = SliceBuffRead::new(&[]);
+            let invitation: &[u8] = &[];
             crate::trace_!("子流 {i}：开始 open");
             let mut handle = binding
-                .open_channel_async(Dock::new(params.service_dock), &mut invitation)
+                .open_channel_async(Dock::new(params.service_dock), invitation)
                 .await?;
             crate::trace_!("子流 {i}：open 返回，开始 accept");
             if let Some(reason) = handle.abort_reason() {
                 failures.push(format!("子流 {i} 建流即被中止：{reason:?}"));
             }
-            let mut empty = SliceBuffRead::new(&[]);
+            let empty: &[u8] = &[];
             let (tx, rx) = handle
-                .accept_async(&mut empty, RingPrepare::new(params.ring_cap))
+                .accept_async(empty, RingPrepare::new(params.ring_cap))
                 .await?;
             crate::trace_!("子流 {i}：accept 返回（已裁决）");
             channels.push((i as u64, tx, rx));
@@ -311,10 +310,10 @@ pub async fn run_phase(
             if let Some(reason) = handle.abort_reason() {
                 failures.push(format!("子流 dock={raw} 建流即被中止：{reason:?}"));
             }
-            let mut empty = SliceBuffRead::new(&[]);
+            let empty: &[u8] = &[];
             crate::trace_!("子流 remote_dock={raw}：开始 accept");
             let (tx, rx) = handle
-                .accept_async(&mut empty, RingPrepare::new(params.ring_cap))
+                .accept_async(empty, RingPrepare::new(params.ring_cap))
                 .await?;
             crate::trace_!("子流 remote_dock={raw}：accept 返回");
             channels.push((raw - base, tx, rx));
@@ -414,7 +413,7 @@ pub async fn run_phase(
 /// 写成别名是为了让「取远端地址」在调用点能**点名** `Cfg`：`RecvDatagram` 对**任意**
 /// `C: TrConnCfg` 都实现 `TrRecvDatagram`，因此 `dg.remote_dock()` 的 `C` 无法从实参
 /// 推断。
-type TgDataGram<'f> = <Receiver<Cfg> as TrDatagramRecver<Cfg>>::DataGram<'f>;
+type TgDataGram<'f> = <Receiver<Cfg> as TrDatagramRecver<Cfg, u8>>::DataGram<'f>;
 
 /// 已经开启、尚未开始收发的 telegraph 端点（一侧）。
 struct TgEndpoints_ {
@@ -675,7 +674,7 @@ async fn recv_telegram_(rx: &mut Receiver<Cfg>) -> Result<(Dock, Vec<u8>), Strin
         .recv_async()
         .await
         .map_err(|err| format!("telegraph 接收失败：{err}"))?;
-    let remote = <TgDataGram<'_> as TrRecvDatagram<Cfg>>::remote_dock(&datagram);
+    let remote = <TgDataGram<'_> as TrRecvDatagram<Cfg, u8>>::remote_dock(&datagram);
     let len = datagram.least_count();
     let mut raw = vec![MaybeUninit::<u8>::uninit(); len];
     let got = TrSegmRef::move_items_to(&mut datagram, &mut raw[..]);

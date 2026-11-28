@@ -2,7 +2,6 @@
 //! 被用尽并回补；慢读（每次 [`K_FLOW_CTRL_READ_STEP`] 字节）把窗口压在阈值附近。
 
 use buffex::x_deps::abs_buff::{
-    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -94,14 +93,14 @@ pub async fn run_flow_ctrl_socket_scenario_<RA, WA, RB, WB, S, RT>(
             .bind_async(Dock::new(0x5001u32))
             .await
             .expect("A 侧绑定应当成功");
-        let mut opening = SliceBuffRead::new(b"flow");
+        let opening: &[u8] = b"flow";
         let mut handle = binding
-            .open_channel_async(listener_dock, &mut opening)
+            .open_channel_async(listener_dock, opening)
             .await
             .expect("A 侧发起子流应当成功");
-        let mut welcome = SliceBuffRead::new(&[]);
+        let welcome: &[u8] = &[];
         let (mut tx, rx) = handle
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
@@ -131,9 +130,9 @@ pub async fn run_flow_ctrl_socket_scenario_<RA, WA, RB, WB, S, RT>(
             .await
             .expect("B 侧开始监听应当成功");
         let mut incoming = listener.income_async().await.expect("B 侧应当取到入向子流");
-        let mut welcome = SliceBuffRead::new(&[]);
+        let welcome: &[u8] = &[];
         let (_tx, mut rx) = incoming
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
@@ -221,14 +220,14 @@ pub async fn run_flow_ctrl_isolation_scenario_<RA, WA, RB, WB, S, RT>(
 
         // -- 子流 1：恰好写满接收窗口，然后**保持打开、不再写**。
         //    B 完全不读它，因此该方向的额度归零且停在 0。
-        let mut opening = SliceBuffRead::new(b"");
+        let opening: &[u8] = b"";
         let mut blocked_handle = binding
-            .open_channel_async(dock_blocked, &mut opening)
+            .open_channel_async(dock_blocked, opening)
             .await
             .expect("A 侧发起子流 1 应当成功");
-        let mut welcome = SliceBuffRead::new(&[]);
+        let welcome: &[u8] = &[];
         let (mut blocked_tx, _blocked_rx) = blocked_handle
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
@@ -242,13 +241,13 @@ pub async fn run_flow_ctrl_isolation_scenario_<RA, WA, RB, WB, S, RT>(
             .expect("写满接收窗口应当成功");
 
         // -- 子流 2：正常收发 + 半关闭。
-        let mut opening2 = SliceBuffRead::new(&[]);
+        let opening2: &[u8] = &[];
         let mut free_handle = binding
-            .open_channel_async(dock_progress, &mut opening2)
+            .open_channel_async(dock_progress, opening2)
             .await
             .expect("A 侧发起子流 2 应当成功");
         let (mut free_tx, _free_rx) = free_handle
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
@@ -285,7 +284,7 @@ pub async fn run_flow_ctrl_isolation_scenario_<RA, WA, RB, WB, S, RT>(
             .listen_async_default()
             .await
             .expect("B 侧监听 dock 2 应当成功");
-        let mut welcome = SliceBuffRead::new(&[]);
+        let welcome: &[u8] = &[];
 
         // 先接子流 1 并**故意不读**：环保持满，窗口停在 0。
         let mut incoming_blocked = listener_blocked
@@ -293,7 +292,7 @@ pub async fn run_flow_ctrl_isolation_scenario_<RA, WA, RB, WB, S, RT>(
             .await
             .expect("B 侧应当取到子流 1");
         let (_blocked_tx, blocked_rx) = incoming_blocked
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
@@ -309,7 +308,7 @@ pub async fn run_flow_ctrl_isolation_scenario_<RA, WA, RB, WB, S, RT>(
             .await
             .expect("B 侧应当取到子流 2");
         let (_progress_tx, mut progress_rx) = incoming_progress
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
@@ -408,14 +407,14 @@ pub async fn run_recv_dropped_scenario_<RA, WA, RB, WB, S, RT>(
             .expect("A 侧绑定应当成功");
 
         // -- 子流 1：写满一整个窗口；`tx` 保持打开（本用例只验证「丢 rx」）。
-        let mut opening = SliceBuffRead::new(b"drop");
+        let opening: &[u8] = b"drop";
         let mut handle = binding
-            .open_channel_async(drop_dock, &mut opening)
+            .open_channel_async(drop_dock, opening)
             .await
             .expect("A 侧发起子流 1 应当成功");
-        let mut welcome = SliceBuffRead::new(&[]);
+        let welcome: &[u8] = &[];
         let (mut tx, _rx) = handle
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
@@ -429,13 +428,13 @@ pub async fn run_recv_dropped_scenario_<RA, WA, RB, WB, S, RT>(
         a_fill_done.set(true);
 
         // -- 子流 2：同一条连接上的双向往返；连接被杀掉时这一步必然失败。
-        let mut opening2 = SliceBuffRead::new(b"probe");
+        let opening2: &[u8] = b"probe";
         let mut handle2 = binding
-            .open_channel_async(probe_dock, &mut opening2)
+            .open_channel_async(probe_dock, opening2)
             .await
             .expect("A 侧发起子流 2 应当成功");
         let (mut tx2, mut rx2) = handle2
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
@@ -469,9 +468,9 @@ pub async fn run_recv_dropped_scenario_<RA, WA, RB, WB, S, RT>(
             .income_async()
             .await
             .expect("B 侧应当取到子流 1");
-        let mut welcome = SliceBuffRead::new(&[]);
+        let welcome: &[u8] = &[];
         let (_tx_drop, rx_drop) = incoming_drop
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
@@ -499,7 +498,7 @@ pub async fn run_recv_dropped_scenario_<RA, WA, RB, WB, S, RT>(
             .await
             .expect("B 侧应当取到子流 2");
         let (mut tx_probe, mut rx_probe) = incoming_probe
-            .accept_async_closure(&mut welcome, || {
+            .accept_async_closure(welcome, || {
                 (
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),
                     make_channel_buff_with_(K_FLOW_CTRL_RING_CAPACITY),

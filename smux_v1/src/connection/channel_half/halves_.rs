@@ -95,7 +95,7 @@ use crate::{
 /// 语义一致，重复调用也不会重复投递拆流事件。
 pub struct ChannelTx<C>
 where
-    C: TrConnCfg<Data = u8>,
+    C: TrConnCfg,
 {
     /// `buffex` 生产端半部（[`BufferedTx`] 的实例）。
     ring_: BufferedTx,
@@ -130,7 +130,7 @@ where
 
 impl<C> ChannelTx<C>
 where
-    C: TrConnCfg<Data = u8>,
+    C: TrConnCfg,
 {
     /// 由环生产端、共享状态、连接与 dock 对构造。
     ///
@@ -428,7 +428,7 @@ where
     }
 }
 
-impl<C> TrChannelHalf<C> for ChannelTx<C>
+impl<C> TrChannelHalf<C, u8> for ChannelTx<C>
 where
     C: TrConnCfg,
 {
@@ -512,7 +512,7 @@ where
     }
 }
 
-impl<C> TrChannelTx<C> for ChannelTx<C>
+impl<C> TrChannelTx<C, u8> for ChannelTx<C>
 where
     C: TrConnCfg,
 {}
@@ -762,7 +762,7 @@ where
     }
 }
 
-impl<C> TrChannelHalf<C> for ChannelRx<C>
+impl<C> TrChannelHalf<C, u8> for ChannelRx<C>
 where
     C: TrConnCfg,
 {
@@ -795,7 +795,7 @@ where
     }
 }
 
-impl<C> TrChannelRx<C> for ChannelRx<C>
+impl<C> TrChannelRx<C, u8> for ChannelRx<C>
 where
     C: TrConnCfg,
 {

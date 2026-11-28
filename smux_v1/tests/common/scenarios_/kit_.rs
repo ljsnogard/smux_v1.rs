@@ -1,7 +1,6 @@
 //! 场景公共件：多个场景共用的「驱动一端」「单条子流收发校验 + 半关闭」以及\n//! 「建连接 → 跑一个场景」的骨架。它们不构成对外接口，只在 `scenarios_` 内部复用。
 
 use buffex::x_deps::abs_buff::{
-    SliceBuffRead,
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
@@ -121,9 +120,9 @@ pub(super) async fn drive_side_<C>(
                     Dock::new(dock),
                     "被动方的 local_dock 应当是监听 dock（镜像语义）"
                 );
-                let mut welcome = SliceBuffRead::new(&[]);
+                let welcome: &[u8] = &[];
                 let (tx, mut rx) = handle
-                    .accept_async_closure(&mut welcome, || {
+                    .accept_async_closure(welcome, || {
                         (make_channel_buff_(), make_channel_buff_())
                     })
                     .await
@@ -145,16 +144,16 @@ pub(super) async fn drive_side_<C>(
                     .bind_async(local)
                     .await
                     .expect("绑定发起 dock 应当成功");
-                let mut message = SliceBuffRead::new(&[]);
+                let message: &[u8] = &[];
                 // `open_channel_async` 现在只交出**半建立**句柄：本端 `OPEN` 要
                 // 等最终裁决（`accept_async`）时拿到缓冲后才发。
                 let mut handle = binding
-                    .open_channel_async(Dock::new(dock), &mut message)
+                    .open_channel_async(Dock::new(dock), message)
                     .await
                     .expect("向对端 dock 发起子流应当成功");
-                let mut welcome = SliceBuffRead::new(&[]);
+                let welcome: &[u8] = &[];
                 let (tx, mut rx) = handle
-                    .accept_async_closure(&mut welcome, || {
+                    .accept_async_closure(welcome, || {
                         (make_channel_buff_(), make_channel_buff_())
                     })
                     .await

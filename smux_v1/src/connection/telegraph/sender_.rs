@@ -168,7 +168,7 @@ where
     }
 }
 
-impl<C> TrDatagramSender<C> for Sender<C>
+impl<C> TrDatagramSender<C, u8> for Sender<C>
 where
     C: TrConnCfg,
 {

@@ -116,7 +116,7 @@ where
     }
 }
 
-impl<'a, C, S> TrRecvDatagram<'a, C> for RecvDatagram<'a, S>
+impl<'a, C, S> TrRecvDatagram<'a, C, u8> for RecvDatagram<'a, S>
 where
     C: TrConnCfg,
     S: TrSegmRef<'a, u8>,
