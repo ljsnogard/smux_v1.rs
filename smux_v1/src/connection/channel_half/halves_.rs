@@ -1015,7 +1015,7 @@ mod tests_ {
 
     use abs_buff::{
         Demand,
-        buffer::{TrBuffSegmMut, TrBuffSegmRef}};
+        buffer::{TrSegmMut, TrSegmRef}};
     use abs_cancel::{CancelledToken, TrMayCancel};
     use buffex::ring::ConsumerError;
     use mm_ptr::x_deps::abs_mm::CoreAlloc;

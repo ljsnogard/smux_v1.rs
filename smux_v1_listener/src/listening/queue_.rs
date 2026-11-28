@@ -30,7 +30,7 @@
 //! | 方向 | 入口 | 记账 |
 //! | --- | --- | --- |
 //! | 进环 | `ReclSliceMut::move_items_from_buff` | 段 drop 时按已搬入量提交 `wp` |
-//! | 出环 | `TrBuffSegmRef::move_items_to_buff` | 段 drop 时按已搬出量提交 `rp` |
+//! | 出环 | `TrSegmRef::move_items_to` | 段 drop 时按已搬出量提交 `rp` |
 //!
 //! 这条选择消掉了原设计里那层 `Box<T>`：搬移是**位拷贝**，而两端都用
 //! [`MaybeUninit`] 装载——它**不会自动析构**，因此「值被搬走之后源处不得再次析构」这件事
@@ -83,7 +83,7 @@
 use alloc::sync::Arc;
 use core::mem::MaybeUninit;
 
-use abs_buff::{Demand, buffer::TrBuffSegmRef};
+use abs_buff::{Demand, buffer::TrSegmRef};
 use abs_cancel::{TrCancellationToken, TrMayCancel};
 use abs_mm::CoreAlloc;
 use abs_sync::async_rwlock::TrAsyncRwLock;
@@ -309,9 +309,9 @@ impl<T> Receiver_<T> {
         // 搬移目标：栈上的一格 `MaybeUninit`。它不会自动析构，因此「源格被搬空后不得再次
         // 析构」由类型本身保证，不需要 `unsafe`。
         let mut slot = MaybeUninit::<T>::uninit();
-        // 走 `TrBuffSegmRef` 的搬移入口：它按 move 语义逐段把元素搬进 `dst`，并推进本段的
+        // 走 `TrSegmRef` 的搬移入口：它按 move 语义逐段把元素搬进 `dst`，并推进本段的
         // 已消费量（内部分段经子段回收器累计）。
-        let moved = TrBuffSegmRef::move_items_to_buff(&mut segm, core::slice::from_mut(&mut slot));
+        let moved = TrSegmRef::move_items_to(&mut segm, core::slice::from_mut(&mut slot));
         // 段在此 drop：按已搬出量提交，推进读位置并唤醒等待空位的生产者。
         drop(segm);
         if moved == 0usize {

@@ -4,7 +4,7 @@ use core::{future::poll_fn, ops::Bound, task::Poll};
 
 use abs_buff::{
     Demand, TrBuffRead, TrBuffWrite,
-    buffer::TrBuffSegmMut,
+    buffer::TrSegmMut,
     error::{ReadErrTag, TrTaggedError},
 };
 use abs_cancel::{TrCancellationToken, TrMayCancel};

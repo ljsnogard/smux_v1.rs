@@ -4,7 +4,7 @@ use core::mem::MaybeUninit;
 
 use abs_buff::{
     Demand, TrBuffWrite,
-    buffer::{TrBuffSegmMut, TrConsumerState, TrProducerState},
+    buffer::{TrSegmMut, TrConsumerState, TrProducerState},
 };
 use abs_cancel::TrCancellationToken;
 use anylr::SomeOf;

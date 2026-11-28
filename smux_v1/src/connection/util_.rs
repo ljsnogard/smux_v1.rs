@@ -4,7 +4,7 @@ use core::mem::MaybeUninit;
 
 use abs_buff::{
     Demand, TrBuffRead,
-    buffer::TrBuffSegmRef,
+    buffer::TrSegmRef,
 };
 use abs_cancel::{TrCancellationToken, TrMayCancel};
 

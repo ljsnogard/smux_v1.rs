@@ -30,9 +30,9 @@ smux_v1 = { path = "../smux_v1", default-features = false }
 # 到 gitee；走 git 依赖只会拿到旧 commit，demo 会在握手阶段就静止。三者必须与
 # `buffex` / `mm_ptr` / `abs_art` 同源同分支（见上面的说明）。
 
-buffex_tokio_adapt  = { git = "https://gitee.com/lino_snsalias/buffex.rs.git" }
-buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git" }
-buffex_smol_adapt   = { git = "https://gitee.com/lino_snsalias/buffex.rs.git" }
+buffex_tokio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", branch = "refactor/abs_buff" }
+buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", branch = "refactor/abs_buff" }
+buffex_smol_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", branch = "refactor/abs_buff" }
 
 # buffex_tokio_adapt  = { path = "../buffex_tokio_adapt" }
 # buffex_compio_adapt = { path = "../buffex_compio_adapt" }
@@ -98,9 +98,9 @@ required-features = ["rt-smol"]
 # 那批改动尚未推到 gitee。为了让本地能编译、跑测试，这里把 `buffex*` 依赖临时指向
 # 本机同级检出 `../buffex.rs`。上游推送后删除本节并执行：
 #   cargo update -p buffex -p buffex_tokio_adapt -p buffex_smol_adapt -p buffex_compio_adapt
-# [patch."https://gitee.com/lino_snsalias/buffex.rs.git"]
-# abs_buff = { path = "../../buffex.rs/abs_buff" }
-# buffex = { path = "../../buffex.rs/buffex" }
-# buffex_tokio_adapt = { path = "../../buffex.rs/buffex_tokio_adapt" }
-# buffex_smol_adapt = { path = "../../buffex.rs/buffex_smol_adapt" }
-# buffex_compio_adapt = { path = "../../buffex.rs/buffex_compio_adapt" }
+[patch."https://gitee.com/lino_snsalias/buffex.rs.git"]
+abs_buff = { path = "../../buffex.rs/abs_buff" }
+buffex = { path = "../../buffex.rs/buffex" }
+buffex_tokio_adapt = { path = "../../buffex.rs/buffex_tokio_adapt" }
+buffex_smol_adapt = { path = "../../buffex.rs/buffex_smol_adapt" }
+buffex_compio_adapt = { path = "../../buffex.rs/buffex_compio_adapt" }

@@ -25,7 +25,7 @@ use buffex::{
     ring::{Ring, RingReader, RingWriter},
     x_deps::abs_buff::{
         Demand, TrBuffRead, TrBuffWrite,
-        buffer::{TrBuffSegmMut, TrBuffSegmRef},
+        buffer::{TrSegmMut, TrSegmRef},
         io::{TrInput, TrOutput},
     },
 };

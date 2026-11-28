@@ -3,7 +3,7 @@
 //! # 它为什么长这样
 //!
 //! 上游 `abs_smux` 把「收一条报文」定义成一个**自描述的对象**：它既是一段可读的
-//! 载荷（[`TrBuffSegmRef`]），又能回答这条报文来自哪个远端垛口
+//! 载荷（[`TrSegmRef`]），又能回答这条报文来自哪个远端垛口
 //! （[`TrRecvDatagram::remote_dock`]）。本类型就是那条契约在 `smux_v1` 上的实现。
 //!
 //! # 载荷段是怎么得到的
@@ -17,7 +17,7 @@
 
 use abs_buff::{
     Demand,
-    buffer::{SegmRef, TrBuffSegmRef, TrBuffSegmView},
+    buffer::{SegmRef, TrSegmRef, TrSegmView},
 };
 use abs_smux::telegraph::TrRecvDatagram;
 
@@ -32,7 +32,7 @@ use crate::{
 /// 都直接转发，因此它与 `S` 的借用语义完全一致：段被丢弃时把已消费量归还给环。
 pub struct RecvDatagram<'a, S>
 where
-    S: TrBuffSegmRef<'a, u8>,
+    S: TrSegmRef<'a, u8>,
 {
     /// 本条报文的**远端地址**：帧头里的 `RemoteDock`（对本端而言就是发送方写下的
     /// 目的地址）。数据报的远端是**地址**而不是身份，因此这里逐条给出。
@@ -42,14 +42,14 @@ where
     /// 第一个字节。
     segm_: S,
 
-    /// 生命周期标记：段 `S` 的借用周期写进了它的类型（`S: TrBuffSegmRef<'a, u8>`），
+    /// 生命周期标记：段 `S` 的借用周期写进了它的类型（`S: TrSegmRef<'a, u8>`），
     /// 但本结构体自身还要把 `'a` 用在关联类型上，因此需要它显式出现。
     _marker_: core::marker::PhantomData<&'a ()>,
 }
 
 impl<'a, S> RecvDatagram<'a, S>
 where
-    S: TrBuffSegmRef<'a, u8>,
+    S: TrSegmRef<'a, u8>,
 {
     /// 由远端地址与**已跳过帧头**的载荷段构造（只允许接收侧调用）。
     pub(crate) fn new_(remote_dock: Dock, segm: S) -> Self {
@@ -61,9 +61,9 @@ where
     }
 }
 
-impl<'a, S> TrBuffSegmView for RecvDatagram<'a, S>
+impl<'a, S> TrSegmView for RecvDatagram<'a, S>
 where
-    S: TrBuffSegmRef<'a, u8>,
+    S: TrSegmRef<'a, u8>,
 {
     type SlicesIter<'f>
         = S::SlicesIter<'f>
@@ -83,23 +83,21 @@ where
     }
 
     #[inline]
-    fn iter_slices(&self) -> <Self as TrBuffSegmView>::SlicesIter<'_> {
+    fn iter_slices(&self) -> <Self as TrSegmView>::SlicesIter<'_> {
         self.segm_.iter_slices()
     }
 }
 
-impl<'a, S> TrBuffSegmRef<'a, u8> for RecvDatagram<'a, S>
+impl<'a, S> TrSegmRef<'a, u8> for RecvDatagram<'a, S>
 where
-    S: TrBuffSegmRef<'a, u8>,
+    S: TrSegmRef<'a, u8>,
 {
-    type Reclaimer<'f>
-        = S::Reclaimer<'f>
+    type Reclaim<'f> = S::Reclaim<'f>
     where
         Self: 'f,
         S: 'f;
 
-    type TakeSegmRef<'f>
-        = S::TakeSegmRef<'f>
+    type TakeSegmRef<'f> = S::TakeSegmRef<'f>
     where
         Self: 'f,
         S: 'f;
@@ -108,12 +106,12 @@ where
     fn take_segm_ref<'f>(
         &'f mut self,
         demand: &Demand<usize>,
-    ) -> <Self as TrBuffSegmRef<'a, u8>>::TakeSegmRef<'f> {
+    ) -> <Self as TrSegmRef<'a, u8>>::TakeSegmRef<'f> {
         self.segm_.take_segm_ref(demand)
     }
 
     #[inline]
-    fn as_segm_ref<'f>(&'f mut self) -> SegmRef<'f, u8, Self::Reclaimer<'f>> {
+    fn as_segm_ref<'f>(&'f mut self) -> SegmRef<'f, u8, Self::Reclaim<'f>> {
         self.segm_.as_segm_ref()
     }
 }
@@ -121,7 +119,7 @@ where
 impl<'a, C, S> TrRecvDatagram<'a, C> for RecvDatagram<'a, S>
 where
     C: TrConnCfg,
-    S: TrBuffSegmRef<'a, u8>,
+    S: TrSegmRef<'a, u8>,
 {
     fn remote_dock(&self) -> C::Dock {
         self.remote_dock_

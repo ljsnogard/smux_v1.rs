@@ -12,7 +12,7 @@
 
 use abs_buff::{
     Demand, TrBuffRead, TrBuffWrite,
-    buffer::{TrBuffSegmMut, TrBuffSegmRef},
+    buffer::{TrSegmMut, TrSegmRef},
 };
 use abs_cancel::{TrCancellationToken, TrMayCancel};
 

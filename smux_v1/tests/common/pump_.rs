@@ -12,7 +12,7 @@ use buffex::{
             Demand,
             TrBuffRead,
             TrBuffWrite,
-            buffer::{TrBuffSegmMut, TrBuffSegmRef},
+            buffer::{TrSegmMut, TrSegmRef},
             io::{TrInput, TrOutput},
         },
     },

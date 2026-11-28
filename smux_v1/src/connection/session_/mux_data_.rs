@@ -2,7 +2,7 @@
 
 use core::{mem::MaybeUninit, ops::Bound};
 
-use abs_buff::{Demand, TrBuffTryWrite, buffer::TrBuffSegmMut};
+use abs_buff::{Demand, TrBuffTryWrite, buffer::TrSegmMut};
 use abs_cancel::TrCancellationToken;
 
 use crate::{

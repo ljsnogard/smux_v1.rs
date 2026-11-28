@@ -58,7 +58,7 @@ use mm_ptr::Shared;
 
 use abs_buff::{
     Demand, TrBuffRead, TrBuffWrite,
-    buffer::{TrBuffSegmMut, TrBuffSegmRef, TrProducerState},
+    buffer::{TrSegmMut, TrSegmRef, TrProducerState},
     error::{ReadErrTag, TrTaggedError, WriteErrTag},
 };
 

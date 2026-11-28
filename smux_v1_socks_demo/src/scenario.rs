@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use abs_buff::{
     Demand,
-    buffer::{TrBuffSegmRef, TrBuffSegmView},
+    buffer::{TrSegmRef, TrSegmView},
 };
 use futures::future::join_all;
 use smux_v1::x_deps::abs_buff;
@@ -677,13 +677,13 @@ async fn recv_telegram_(rx: &mut Receiver<Cfg>) -> Result<(Dock, Vec<u8>), Strin
     let remote = <TgDataGram<'_> as TrRecvDatagram<Cfg>>::remote_dock(&datagram);
     let len = datagram.least_count();
     let mut raw = vec![MaybeUninit::<u8>::uninit(); len];
-    let got = TrBuffSegmRef::move_items_to_buff(&mut datagram, &mut raw);
+    let got = TrSegmRef::move_items_to(&mut datagram, &mut raw[..]);
     if got != len {
         return Err(format!("搬出的电报载荷 {got} 字节与段长 {len} 不符"));
     }
     let mut frame = Vec::with_capacity(len);
     for slot in raw {
-        // SAFETY: `move_items_to_buff` 刚刚把 `0..got`（= 全部 `len` 个槽位）初始化；
+        // SAFETY: `move_items_to` 刚刚把 `0..got`（= 全部 `len` 个槽位）初始化；
         // `u8` 的任意位模式都合法，且没有 drop 资源需要处理。
         frame.push(unsafe { slot.assume_init() });
     }

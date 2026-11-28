@@ -32,7 +32,7 @@ use core::{
 
 use abs_buff::{
     Demand,
-    buffer::{TrBuffSegmRef, TrBuffSegmView},
+    buffer::{TrSegmRef, TrSegmView},
 };
 use abs_cancel::TrCancellationToken;
 use abs_smux::telegraph::TrDatagramRecver;
@@ -212,7 +212,7 @@ where
     if head_len > 0 {
         let mut junk = [MaybeUninit::<u8>::uninit(); K_MAX_FRAME_HEADER];
         if let Option::Some(mut head) = whole.take_segm_ref(&Demand::exactly(head_len)) {
-            let moved = TrBuffSegmRef::move_items_to_buff(&mut head, &mut junk[..head_len]);
+            let moved = TrSegmRef::move_items_to(&mut head, &mut junk[..head_len]);
             debug_assert_eq!(moved, head_len, "帧头段必须恰好搬出 head_len 字节");
             drop(head);
         }
@@ -234,7 +234,7 @@ where
 /// 段里没有完整 / 合法的帧头时返回错误（对接收侧而言是内部不一致）。
 fn parse_head_<S>(segm: &S) -> Result<(usize, Dock), MuxError>
 where
-    S: TrBuffSegmView<Item = u8>,
+    S: TrSegmView<Item = u8>,
 {
     let mut parser = FrameHeaderParser::new();
     for slice in segm.iter_slices() {

@@ -25,7 +25,7 @@ use core::mem::MaybeUninit;
 
 use smux_v1::x_deps::abs_buff::{
     Demand, TrBuffRead, TrBuffWrite,
-    buffer::{TrBuffSegmMut, TrBuffSegmRef, TrBuffSegmView},
+    buffer::{TrSegmMut, TrSegmRef, TrSegmView},
     error::{ReadErrTag, TrTaggedError},
 };
 use smux_v1::x_deps::{

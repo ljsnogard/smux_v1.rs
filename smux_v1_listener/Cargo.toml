@@ -16,9 +16,9 @@ abs_art-tokio = { git = "https://gitee.com/lino_snsalias/abs_art.git", optional 
 # 三个运行时的 socket ↔ 环适配器：**可选**，由 `rt-*` feature 逐一点亮。
 # git spec 与 `smux_v1` 的 `dev-dependencies` 写**完全相同**的一份，否则同名的
 # crate 会被 Cargo 当成两个 source 检出两份代码。
-buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
-buffex_smol_adapt   = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
-buffex_tokio_adapt  = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
+buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
+buffex_smol_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
+buffex_tokio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
 
 smux_v1 = { path = "../smux_v1", default-features = false }
 

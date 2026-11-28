@@ -3,7 +3,7 @@ use core::{
     mem::MaybeUninit,
 };
 
-use abs_buff::{Demand, buffer::TrBuffSegmRef};
+use abs_buff::{Demand, buffer::TrSegmRef};
 use abs_cancel::TrMayCancel;
 use abs_mm::res_man::{TrAllocBy, TrUnique};
 
@@ -59,7 +59,7 @@ where
 pub trait TrRecvDatagram<'a, C>
 where
     C: TrMuxConfig,
-    Self: TrBuffSegmRef<'a, C::Data>,
+    Self: TrSegmRef<'a, C::Data>,
 {
     fn remote_dock(&self) -> C::Dock;
 }

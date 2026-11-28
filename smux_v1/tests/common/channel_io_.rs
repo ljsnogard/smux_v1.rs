@@ -6,7 +6,7 @@ use buffex::x_deps::abs_buff::{
     TrBuffRead,
     TrBuffTryWrite,
     TrBuffWrite,
-    buffer::{TrBuffSegmMut, TrBuffSegmRef, TrBuffSegmView},
+    buffer::{TrSegmMut, TrSegmRef, TrSegmView},
     error::{ReadErrTag, TrTaggedError},
 };
 

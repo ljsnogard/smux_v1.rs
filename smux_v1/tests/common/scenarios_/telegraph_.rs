@@ -23,7 +23,7 @@ use abs_smux::{
 };
 use abs_buff::{
     Demand, TrBuffFlush, TrBuffRead, TrBuffWrite,
-    buffer::{TrBuffSegmRef, TrBuffSegmView},
+    buffer::{TrSegmRef, TrSegmView},
 };
 use buffex::x_deps::abs_buff::{self, buffer::{TrConsumerState, TrProducerState}};
 use smux_v1::connection::{Dock, MuxConnection, RecvDatagram, TrConnCfg, Sender};
@@ -70,21 +70,21 @@ where
 
 /// 读走一条数据报的**全部载荷**（消费语义），返回 `(远端地址, 载荷)`。
 ///
-/// - 手段：用 [`TrBuffSegmRef::move_items_to_buff`] 把载荷搬进临时缓冲；它会同时推进
+/// - 手段：用 [`TrSegmRef::move_items_to`] 把载荷搬进临时缓冲；它会同时推进
 ///   段上的已消费量，因此数据报被丢弃时环读指针已经前进，后续报文不会错位。
 /// - 判断：搬出的字节数必须与段的 `least_count()` 相等，否则 panic。
 fn take_datagram_<'a, C, S>(mut dg: RecvDatagram<'a, S>) -> (Dock, std::vec::Vec<u8>)
 where
     C: TrConnCfg,
-    S: TrBuffSegmRef<'a, u8>,
+    S: TrSegmRef<'a, u8>,
     RecvDatagram<'a, S>: TrRecvDatagram<'a, C>,
 {
     let remote = dg.remote_dock();
     let len = dg.least_count();
     let mut raw = std::vec![core::mem::MaybeUninit::<u8>::uninit(); len];
-    let got = TrBuffSegmRef::move_items_to_buff(&mut dg, &mut raw);
+    let got = TrSegmRef::move_items_to(&mut dg, &mut raw[..]);
     assert_eq!(got, len, "搬出的载荷字节数必须等于段的剩余量");
-    // SAFETY: `move_items_to_buff` 刚刚把 `0..got`（= 全部 `len` 个槽位）初始化，
+    // SAFETY: `move_items_to` 刚刚把 `0..got`（= 全部 `len` 个槽位）初始化，
     // 且 `u8` 无 drop 资源、位模式任意皆有效。
     let payload = raw
         .into_iter()
