@@ -1,10 +1,11 @@
 //! 连接层的控制面小工具。
 
-use core::mem::MaybeUninit;
+use core::{borrow::BorrowMut, mem::MaybeUninit};
 
 use abs_buff::{
     Demand, TrBuffRead,
     buffer::TrSegmRef,
+    convert::IntoBuffRead,
 };
 use abs_cancel::{TrCancellationToken, TrMayCancel};
 
@@ -18,15 +19,17 @@ use crate::x_deps::{abs_buff, abs_cancel};
 /// `Closing`）都按「消息到此为止」处理——这三处载荷在现行 `abs_smux` API 下没有明确
 /// 的长度语义（见 dev-notes §2.11）。
 pub(crate) async fn read_available_into_slice_<M, K>(
-    src: &mut M,
+    src: M,
     dst: &mut [u8],
     cancel: K,
 ) -> usize
 where
-    M: TrBuffRead<u8>,
+    M: IntoBuffRead<u8>,
     K: TrCancellationToken,
 {
     let mut filled = 0usize;
+    let mut src_buf = src.into_buff_read();
+    let src = src_buf.borrow_mut();
     while filled < dst.len() {
         let demand = Demand::at_least(1usize);
         let mut outcome = src

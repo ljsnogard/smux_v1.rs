@@ -134,8 +134,7 @@ impl<C> TrBuffTryWrite<u8> for Sender<C>
 where
     C: TrConnCfg,
 {
-    type SegmMut<'f>
-        = <BufferedTx as TrBuffTryWrite<u8>>::SegmMut<'f>
+    type SegmMut<'f> = <BufferedTx as TrBuffTryWrite<u8>>::SegmMut<'f>
     where
         Self: 'f;
 
@@ -143,7 +142,7 @@ where
 
     fn try_write<'f>(
         &'f mut self,
-        demand: &'f Demand<usize>,
+        demand: &Demand<usize>,
     ) -> SomeOf<Self::SegmMut<'f>, Self::Err> {
         self.ring_tx_.try_write(demand)
     }
@@ -158,12 +157,14 @@ impl<C> TrBuffWrite<u8> for Sender<C>
 where
     C: TrConnCfg,
 {
-    type WriteAsync<'f>
-        = <BufferedTx as TrBuffWrite<u8>>::WriteAsync<'f>
+    type WriteAsync<'f> = <BufferedTx as TrBuffWrite<u8>>::WriteAsync<'f>
     where
         Self: 'f;
 
-    fn write_async<'f>(&'f mut self, demand: &'f Demand<usize>) -> Self::WriteAsync<'f> {
+    fn write_async<'f>(
+        &'f mut self,
+        demand: &'f Demand<usize>,
+    ) -> Self::WriteAsync<'f> {
         self.ring_tx_.write_async(demand)
     }
 }

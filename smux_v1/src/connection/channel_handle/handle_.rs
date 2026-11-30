@@ -4,10 +4,7 @@ use core::{
     mem::MaybeUninit,
 };
 
-use abs_buff::{
-    TrBuffRead, TrBuffWrite,
-    convert::{IntoBuffRead, IntoBuffTryRead},
-};
+use abs_buff::{TrBuffWrite, convert::IntoBuffRead};
 use abs_cancel::TrCancellationToken;
 use abs_mm::res_man::{TrAllocBy, TrUnique};
 use abs_smux::chan::{
@@ -295,20 +292,20 @@ where
     type Tx = ChannelTx<C>;
     type Rx = ChannelRx<C>;
 
-    type AcceptAsync<'f, Rb, B, P> = MuxAcceptAsync<'f, 'f, C, Rb>
+    type AcceptAsync<'f, R, B, P> = MuxAcceptAsync<'f, 'f, C, R>
     where
         Self: 'f,
-        Rb: 'f + TrBuffRead<u8>,
+        R: 'f + IntoBuffRead<u8>,
         B: 'static
             + TrUnique<Item = [MaybeUninit<u8>]>
             + TrAllocBy<Alloc: AllocatorClone>
             + Send + Sync,
         P: TrPrepareRing<B, u8>;
 
-    type RejectAsync<'f, Rb> = MuxRejectAsync<'f, 'f, C, Rb>
+    type RejectAsync<'f, R> = MuxRejectAsync<'f, 'f, C, R>
     where
         Self: 'f,
-        Rb: 'f + TrBuffRead<u8>;
+        R: 'f + IntoBuffRead<u8>;
 
     type MessageAsync<'f, W> = MuxReadMessageAsync<'f, 'f, C, W>
     where
@@ -319,10 +316,9 @@ where
         &'f mut self,
         welcome: R,
         prepare: P,
-    ) -> Self::AcceptAsync<'f, <R as IntoBuffTryRead<u8>>::IntoBuff, B, P>
+    ) -> Self::AcceptAsync<'f, R, B, P>
     where
-        R: 'f + IntoBuffRead<u8> + IntoBuffTryRead<u8>,
-        <R as IntoBuffTryRead<u8>>::IntoBuff: TrBuffRead<u8> + 'f,
+        R: 'f + IntoBuffRead<u8>,
         B: 'static
             + TrUnique<Item = [MaybeUninit<u8>]>
             + TrAllocBy<Alloc: AllocatorClone>
@@ -337,13 +333,15 @@ where
                 &self.accepted_owner_,
             );
         }
-        let welcome = welcome.into_buff_read();
         MuxAcceptAsync::new(self, welcome, accept_result)
     }
 
-    fn reject_async<'f, Rb>(&'f mut self, reason: &'f mut Rb) -> Self::RejectAsync<'f, Rb>
+    fn reject_async<'f, R>(
+        &'f mut self,
+        reason: R,
+    ) -> Self::RejectAsync<'f, R>
     where
-        Rb: TrBuffRead<u8>,
+        R: 'f + IntoBuffRead<u8>,
     {
         MuxRejectAsync::new(self, reason)
     }
@@ -379,16 +377,15 @@ where
 
 /// [`TrChannelHandle::accept_async`] 的 step 函数：**建流最终裁决**。
 #[gen_may_cancel_future(MuxAccept, pub, new(pub(crate)))]
-async fn mux_accept_async_<'f, C, Rb, K>(
+async fn mux_accept_async_<'f, C, R, K>(
     handle: &'f mut ChannelHandle<C>,
-    mut welcome: Rb,
+    welcome: R,
     accepted: AcceptOutcomeProj_<C>,
     cancel: K,
 ) -> AcceptOutcomeProj_<C>
 where
-    C: TrConnCfg + 'f,
-
-    Rb: TrBuffRead<u8> + 'f,
+    C: 'f + TrConnCfg,
+    R: 'f + IntoBuffRead<u8>,
     K: TrCancellationToken,
 {
     let conn = handle.conn_.clone();
@@ -437,7 +434,7 @@ where
             .try_owning()
             .expect("刚分配的 welcome 缓冲应当可独占");
         let filled =
-            read_available_into_slice_(&mut welcome, &mut payload[..], cancel.child_token()).await;
+            read_available_into_slice_(welcome, &mut payload[..], cancel.child_token()).await;
         // 读到 `cap + 1` 字节即超长：在写 ring 之前拒绝，避免发半条 / 超长帧。
         if filled > cap {
             handle.settled_ = true;
@@ -839,15 +836,14 @@ where
 
 /// [`TrChannelHandle::reject_async`] 的 step 函数。
 #[gen_may_cancel_future(MuxReject, pub, new(pub(crate)))]
-async fn mux_reject_async_<'f, C, Rb, K>(
+async fn mux_reject_async_<'f, C, R, K>(
     handle: &'f mut ChannelHandle<C>,
-    reason: &'f mut Rb,
+    reason: R,
     cancel: K,
 ) -> Result<usize, HandleError>
 where
-    C: TrConnCfg + 'f,
-
-    Rb: TrBuffRead<u8> + 'f,
+    C: 'f + TrConnCfg,
+    R: 'f + IntoBuffRead<u8>,
     K: TrCancellationToken,
 {
     let conn = handle.conn_.clone();

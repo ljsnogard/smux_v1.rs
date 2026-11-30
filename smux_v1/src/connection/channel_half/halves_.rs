@@ -227,7 +227,10 @@ where
     /// tx.write_all(b"hello").await?;
     /// drop(tx);   // 半关闭：对端读到 EOF
     /// ```
-    pub async fn write_all(&mut self, bytes: &[u8]) -> Result<(), ProducerError<usize>> {
+    pub async fn write_all(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<(), ProducerError<usize>> {
         let mut offset = 0usize;
         while offset < bytes.len() {
             // 下限只用 1：环容量再小也满足（见 `wire_io_` 同款说明）。
@@ -402,7 +405,7 @@ where
 
     fn try_write<'f>(
         &'f mut self,
-        demand: &'f Demand<usize>,
+        demand: &Demand<usize>,
     ) -> SomeOf<Self::SegmMut<'f>, Self::Err> {
         self.notify_tx_ready_();
         // 与 `write_async` 共用同一条终局判据：环是否还有空间不改变结论。
@@ -417,12 +420,14 @@ impl<C> TrBuffWrite<u8> for ChannelTx<C>
 where
     C: TrConnCfg,
 {
-    type WriteAsync<'f>
-        = ChannelTxWriteAsync<'f, 'f, C>
+    type WriteAsync<'f> = ChannelTxWriteAsync<'f, 'f, C>
     where
         Self: 'f;
 
-    fn write_async<'f>(&'f mut self, demand: &'f Demand<usize>) -> Self::WriteAsync<'f> {
+    fn write_async<'f>(
+        &'f mut self,
+        demand: &'f Demand<usize>,
+    ) -> Self::WriteAsync<'f> {
         self.notify_tx_ready_();
         ChannelTxWriteAsync::new(self, demand)
     }
@@ -740,7 +745,7 @@ where
 
     fn try_read<'f>(
         &'f mut self,
-        demand: &'f Demand<usize>,
+        demand: &Demand<usize>,
     ) -> SomeOf<Self::SegmRef<'f>, Self::Err> {
         self.notify_consumed_();
         self.ring_.try_read(demand)
@@ -751,12 +756,14 @@ impl<C> TrBuffRead<u8> for ChannelRx<C>
 where
     C: TrConnCfg,
 {
-    type ReadAsync<'f>
-        = <BufferedRx as TrBuffRead<u8>>::ReadAsync<'f>
+    type ReadAsync<'f> = <BufferedRx as TrBuffRead<u8>>::ReadAsync<'f>
     where
         Self: 'f;
 
-    fn read_async<'f>(&'f mut self, demand: &'f Demand<usize>) -> Self::ReadAsync<'f> {
+    fn read_async<'f>(
+        &'f mut self,
+        demand: &'f Demand<usize>,
+    ) -> Self::ReadAsync<'f> {
         self.notify_consumed_();
         self.ring_.read_async(demand)
     }

@@ -133,7 +133,7 @@ where
 
     fn try_write<'f>(
         &'f mut self,
-        demand: &'f Demand<usize>,
+        demand: &Demand<usize>,
     ) -> SomeOf<Self::SegmMut<'f>, Self::Err> {
         if self.broken_.get() {
             return SomeOf::new_right(ProducerError::Closing);
@@ -146,13 +146,16 @@ impl<H> TrBuffWrite<u8> for FailableTx_<H>
 where
     H: TrBuffWrite<u8, Err = ProducerError<usize>>,
 {
-    type WriteAsync<'f>
-        =
-        FailableWrite_<<H::WriteAsync<'f> as core::future::IntoFuture>::IntoFuture, H::SegmMut<'f>>
-    where
+    type WriteAsync<'f> = FailableWrite_<
+        <H::WriteAsync<'f> as core::future::IntoFuture>::IntoFuture,
+        H::SegmMut<'f>,
+    > where
         Self: 'f;
 
-    fn write_async<'f>(&'f mut self, demand: &'f Demand<usize>) -> Self::WriteAsync<'f> {
+    fn write_async<'f>(
+        &'f mut self,
+        demand: &'f Demand<usize>,
+    ) -> Self::WriteAsync<'f> {
         FailableWrite_ {
             fut_: core::future::IntoFuture::into_future(self.half_.write_async(demand)),
             broken_: self.broken_.clone(),

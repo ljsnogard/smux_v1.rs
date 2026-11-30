@@ -1,7 +1,4 @@
-use abs_buff::{
-    TrBuffRead,
-    convert::{IntoBuffRead, IntoBuffTryRead},
-};
+use abs_buff::convert::IntoBuffRead;
 use abs_cancel::TrMayCancel;
 
 use crate::{
@@ -99,11 +96,11 @@ where
     // Channel definition and open_channel_async
     // -- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 
-    type OpenChannelAsync<'f, B>: TrMayCancel<'f, MayCancelOutput =
+    type OpenChannelAsync<'f, R>: TrMayCancel<'f, MayCancelOutput =
         Result<Self::ChannelHandle, Self::Err>>
     where
         Self: 'f,
-        B: 'f + TrBuffRead<T>;
+        R: 'f + IntoBuffRead<T>;
 
     /// Initiate a channel to the remote dock
     ///
@@ -116,13 +113,12 @@ where
     /// 是 `TrBuff*` 设备，不在此处改为 `IntoBuff*`。
     ///
     /// 关联类型 `OpenChannelAsync<'f, B>` 的参数是**转换后的缓冲类型**；方法返回
-    /// `Self::OpenChannelAsync<'f, <R as IntoBuffTryRead<T>>::IntoBuff>`。
+    /// `Self::OpenChannelAsync<'f, R>`。
     fn open_channel_async<'f, R>(
         &'f mut self,
         remote_dock: C::Dock,
         message: R,
-    ) -> Self::OpenChannelAsync<'f, <R as IntoBuffTryRead<T>>::IntoBuff>
+    ) -> Self::OpenChannelAsync<'f, R>
     where
-        R: 'f + IntoBuffRead<T> + IntoBuffTryRead<T>,
-        <R as IntoBuffTryRead<T>>::IntoBuff: TrBuffRead<T> + 'f;
+        R: 'f + IntoBuffRead<T>;
 }

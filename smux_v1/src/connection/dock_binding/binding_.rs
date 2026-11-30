@@ -3,17 +3,14 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use abs_buff::{
-    TrBuffRead,
-    convert::{IntoBuffRead, IntoBuffTryRead},
-};
-use mm_ptr::Shared;
+use abs_buff::convert::IntoBuffRead;
 use abs_cancel::TrCancellationToken;
 use abs_smux::{
     conn::TrDockBinding,
     dock::TrDock,
 };
 use gen_mcf2::gen_may_cancel_future;
+use mm_ptr::Shared;
 
 use crate::{
     connection::{
@@ -189,7 +186,7 @@ where
     type OpenChannelAsync<'f, M> = MuxOpenChannelAsync<'f, 'f, C, M>
     where
         Self: 'f,
-        M: 'f + TrBuffRead<u8>;
+        M: 'f + IntoBuffRead<u8>;
 
     fn local_dock(&self) -> &C::Dock {
         &self.local_dock_
@@ -203,12 +200,10 @@ where
         &'f mut self,
         remote_dock: C::Dock,
         message: M,
-    ) -> Self::OpenChannelAsync<'f, <M as IntoBuffTryRead<u8>>::IntoBuff>
+    ) -> Self::OpenChannelAsync<'f, M>
     where
-        M: 'f + IntoBuffRead<u8> + IntoBuffTryRead<u8>,
-        <M as IntoBuffTryRead<u8>>::IntoBuff: TrBuffRead<u8> + 'f,
+        M: 'f + IntoBuffRead<u8>,
     {
-        let message = message.into_buff_read();
         MuxOpenChannelAsync::new(self, remote_dock, message)
     }
 }
@@ -278,13 +273,12 @@ where
 async fn mux_open_channel_async_<'f, C, M, K>(
     binding: &'f mut DockBinding<C>,
     remote_dock: Dock,
-    mut message: M,
+    message: M,
     cancel: K,
 ) -> Result<ChannelHandle<C>, BindingError>
 where
-    C: TrConnCfg + 'f,
-
-    M: TrBuffRead<u8> + 'f,
+    C: 'f + TrConnCfg,
+    M: 'f + IntoBuffRead<u8>,
     K: TrCancellationToken,
 {
     let conn = binding.conn_.clone();
@@ -340,7 +334,7 @@ where
     let mut payload = payload_retain
         .try_owning()
         .expect("刚分配的 message 缓冲应当可独占");
-    let filled = read_available_into_slice_(&mut message, &mut payload[..], cancel.child_token()).await;
+    let filled = read_available_into_slice_(message, &mut payload[..], cancel.child_token()).await;
     if filled > cap {
         return Result::Err(BindingError::Mux(MuxError::FrameTooLarge));
     }

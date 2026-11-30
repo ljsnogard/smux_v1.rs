@@ -62,8 +62,7 @@ where
         prepare: F,
     ) -> Result<(ChannelTx<C>, ChannelRx<C>), HandleError>
     where
-        R: 'f + IntoBuffRead<u8> + IntoBuffTryRead<u8>,
-        <R as IntoBuffTryRead<u8>>::IntoBuff: TrBuffRead<u8> + 'f,
+        R: 'f + IntoBuffRead<u8>,
         B: 'static + Send + Sync
             + TrUnique<Item = [MaybeUninit<u8>]>
             + TrAllocBy<Alloc: AllocatorClone>,
@@ -80,8 +79,7 @@ where
         prepare: F,
     ) -> Result<(ChannelTx<C>, ChannelRx<C>), HandleError>
     where
-        R: 'f + IntoBuffRead<u8> + IntoBuffTryRead<u8>,
-        <R as IntoBuffTryRead<u8>>::IntoBuff: TrBuffRead<u8> + 'f,
+        R: 'f + IntoBuffRead<u8>,
         B: 'static + Send + Sync
             + TrUnique<Item = [MaybeUninit<u8>]>
             + TrAllocBy<Alloc: AllocatorClone>,

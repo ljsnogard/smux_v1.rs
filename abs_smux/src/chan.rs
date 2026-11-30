@@ -7,7 +7,7 @@ use core::{
 use abs_buff::{
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrConsumerState, TrProducerState},
-    convert::{IntoBuffRead, IntoBuffTryRead},
+    convert::IntoBuffRead,
 };
 use abs_cancel::TrMayCancel;
 use abs_mm::res_man::{TrAllocBy, TrUnique};
@@ -42,7 +42,7 @@ where
         Result<(Self::Tx, Self::Rx), Self::Err>>
     where
         Self: 'f,
-        R: 'f + TrBuffRead<T>,
+        R: 'f + IntoBuffRead<T>,
         B: 'static + Send + Sync
             + TrUnique<Item = [MaybeUninit<T>]>
             + TrAllocBy<Alloc: AllocatorClone>,
@@ -64,10 +64,9 @@ where
         &'f mut self,
         welcome: R,
         prepare: P,
-    ) -> Self::AcceptAsync<'f, <R as IntoBuffTryRead<T>>::IntoBuff, B, P>
+    ) -> Self::AcceptAsync<'f, R, B, P>
     where
-        R: 'f + IntoBuffRead<T> + IntoBuffTryRead<T>,
-        <R as IntoBuffTryRead<T>>::IntoBuff: TrBuffRead<T> + 'f,
+        R: 'f + IntoBuffRead<T>,
         B: 'static + Send + Sync
             + TrUnique<Item = [MaybeUninit<T>]>
             + TrAllocBy<Alloc: AllocatorClone>,
@@ -79,16 +78,16 @@ where
     type RejectAsync<'f, R>: TrMayCancel<'f, MayCancelOutput =
         Result<usize, Self::Err>>
     where
-        Self: 'f,
-        R: 'f + TrBuffRead<T>;
+        R: 'f + IntoBuffRead<T>,
+        Self: 'f;
 
     /// 发送拒绝建立 channel 的消息及理由
     fn reject_async<'f, R>(
         &'f mut self,
-        reason: &'f mut R,
+        reason: R,
     ) -> Self::RejectAsync<'f, R>
     where
-        R: TrBuffRead<T>;
+        R: 'f + IntoBuffRead<T>;
 
     // -- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
     // Pending message
