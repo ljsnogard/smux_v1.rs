@@ -82,7 +82,13 @@ where
                 let segm = outcome.as_mut().pick_left();
                 match segm {
                     Some(segm) => {
-                        put = segm.as_segm_mut().clone_items_from_buff(&bytes[off..]);
+                        put = match segm.first_segm_mut() {
+                            Some(mut child) => {
+                                child.clone_items_from_buff(&bytes[off..])
+                            }
+                            // 空段：按写入 0 处理，下面 panic。
+                            None => 0usize,
+                        };
                     }
                     None => panic!("入向泵：环写端不可用"),
                 }
@@ -114,7 +120,10 @@ where
             let segm = outcome.as_mut().pick_left();
             match segm {
                 Some(segm) => {
-                    let mut child = segm.as_segm_ref();
+                    // 空段：与旧的空子段一样，按环读段为空处理。
+                    let Some(mut child) = segm.first_segm_ref() else {
+                        panic!("出向泵：环读段为空");
+                    };
                     let n = child.least_count();
                     let mut dst: Vec<MaybeUninit<u8>> =
                         (0..n).map(|_| MaybeUninit::uninit()).collect();

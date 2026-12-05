@@ -121,22 +121,28 @@ where
                     // `move_items_from_buff` 会**推进段的已消费量**，段的 drop 才会把
                     // 写入提交回环（推进写指针、唤醒下游排空方）。直接对 `iter_slices_mut`
                     // 的切片做逐元素赋值**不会**推进偏移，提交量会是 0——写环永远空着。
-                    let mut child = segment.as_segm_mut();
-                    let limit = core::cmp::min(rest, child.least_count());
-                    if limit == 0 {
-                        0usize
-                    } else {
-                        // SAFETY: `u8` 与 `MaybeUninit<u8>` 布局相同、对齐相同（均为 1）；
-                        // 源切片来自本函数独占的 `frame`，目标段由 `try_write` 借出。
-                        let src = unsafe {
-                            core::slice::from_raw_parts(
-                                frame[offset..offset + limit].as_ptr() as *const MaybeUninit<u8>,
-                                limit,
-                            )
-                        };
-                        // SAFETY: 源与目标都是 `MaybeUninit<u8>`，`u8` 无 drop 资源；
-                        // `src` 指向本函数独占的 `frame`，`limit` 已按段可容量取小。
-                        unsafe { child.move_items_from_buff(src) }
+                    match segment.first_segm_mut() {
+                        Option::Some(mut child) => {
+                            let limit = core::cmp::min(rest, child.least_count());
+                            if limit == 0 {
+                                0usize
+                            } else {
+                                // SAFETY: `u8` 与 `MaybeUninit<u8>` 布局相同、对齐相同（均为 1）；
+                                // 源切片来自本函数独占的 `frame`，目标段由 `try_write` 借出。
+                                let src = unsafe {
+                                    core::slice::from_raw_parts(
+                                        frame[offset..offset + limit].as_ptr()
+                                            as *const MaybeUninit<u8>,
+                                        limit,
+                                    )
+                                };
+                                // SAFETY: 源与目标都是 `MaybeUninit<u8>`，`u8` 无 drop 资源；
+                                // `src` 指向本函数独占的 `frame`，`limit` 已按段可容量取小。
+                                unsafe { child.move_items_from_buff(src) }
+                            }
+                        }
+                        // 空段：没有可写空间，与旧的「空子段」一样按写入 0 处理。
+                        Option::None => 0usize,
                     }
                 }
                 // 写环已满：下面 park 等空间，然后重试同一片。

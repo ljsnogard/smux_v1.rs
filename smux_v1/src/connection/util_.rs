@@ -38,7 +38,10 @@ where
             .await;
         let put = match outcome.as_mut().pick_left() {
             Option::Some(segm) => {
-                let mut child = segm.as_segm_ref();
+                // 空段：没有可搬运的数据，按「消息到此为止」结束读取。
+                let Option::Some(mut child) = segm.first_segm_ref() else {
+                    break;
+                };
                 let want = core::cmp::min(child.least_count(), dst.len() - filled);
                 // SAFETY: `MaybeUninit<u8>` 与 `u8` 布局相同（同尺寸、同对齐、无
                 // niche）；`dst[filled..filled + want]` 是本地独占的可写区间，

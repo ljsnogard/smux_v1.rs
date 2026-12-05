@@ -118,7 +118,10 @@ where
                 let segm: Option<&mut R::SegmRef<'_>> = read_res.as_mut().pick_left();
                 match segm {
                     Option::Some(segm) => {
-                        let mut child = segm.as_segm_ref();
+                        // 空段：没有可搬运的数据，与 `got == 0` 同样按对端关闭处理。
+                        let Option::Some(mut child) = segm.first_segm_ref() else {
+                            return Result::Err(CursorError::PeerClosed);
+                        };
                         // 只搬运请求的长度：段可能比请求的更长。
                         let limit = core::cmp::min(rest, child.least_count());
                         let dst = &mut out[offset..offset + limit];
@@ -191,7 +194,13 @@ where
             let segm: Option<&mut W::SegmMut<'_>> = write_res.as_mut().pick_left();
             match segm {
                 Option::Some(segm) => {
-                    put = segm.as_segm_mut().clone_items_from_buff(&bytes[offset..]);
+                    put = match segm.first_segm_mut() {
+                        Option::Some(mut child) => {
+                            child.clone_items_from_buff(&bytes[offset..])
+                        }
+                        // 空段：按写入 0 处理，下面报 `PeerClosed`。
+                        Option::None => 0usize,
+                    };
                 }
                 Option::None => {
                     return Result::Err(match write_res.pick_right() {

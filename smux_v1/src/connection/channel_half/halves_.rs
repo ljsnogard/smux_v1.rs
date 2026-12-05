@@ -237,9 +237,12 @@ where
             let demand = Demand::at_least(1usize);
             let mut outcome = TrBuffWrite::write_async(self, &demand).await;
             let put = match outcome.as_mut().pick_left() {
-                Option::Some(segm) => {
-                    segm.as_segm_mut().clone_items_from_buff(&bytes[offset..])
-                }
+                // 借出的写段可能为空：旧 `as_segm_mut()` 对空段返回空子段（写入 0），
+                // 新 API 用 `None` 表达同一情况，因此按写入 0 交给下面的检查收尾。
+                Option::Some(segm) => match segm.first_segm_mut() {
+                    Option::Some(mut child) => child.clone_items_from_buff(&bytes[offset..]),
+                    Option::None => 0usize,
+                },
                 Option::None => {
                     return Result::Err(match outcome.pick_right() {
                         Option::Some(err) => err,
@@ -637,7 +640,10 @@ where
             let mut outcome = TrBuffRead::read_async(self, &demand).await;
             let got = match outcome.as_mut().pick_left() {
                 Option::Some(segm) => {
-                    let mut child = segm.as_segm_ref();
+                    // 空段：没有可搬运的数据，按读方向已关闭处理。
+                    let Option::Some(mut child) = segm.first_segm_ref() else {
+                        return Result::Err(ConsumerError::Closing);
+                    };
                     let limit = core::cmp::min(rest, child.least_count());
                     let dst = &mut out[offset..offset + limit];
                     // SAFETY: `MaybeUninit<u8>` 与 `u8` 布局相同（同尺寸、同对齐、
@@ -1081,9 +1087,11 @@ mod tests_ {
             let demand = Demand::exactly(rest);
             let mut outcome = tx.try_write(&demand);
             let put = match outcome.as_mut().pick_left() {
-                Option::Some(segm) => {
-                    segm.as_segm_mut().clone_items_from_buff(&bytes[offset..])
-                }
+                Option::Some(segm) => match segm.first_segm_mut() {
+                    Option::Some(mut child) => child.clone_items_from_buff(&bytes[offset..]),
+                    // 空段：按写入 0 处理，下面 break。
+                    Option::None => 0usize,
+                },
                 Option::None => {
                     return Result::Err(
                         outcome.pick_right().expect("IO 结果必须要么是段、要么是错误"),
@@ -1112,7 +1120,10 @@ mod tests_ {
             let mut outcome = rx.try_read(&demand);
             let got = match outcome.as_mut().pick_left() {
                 Option::Some(segm) => {
-                    let mut child = segm.as_segm_ref();
+                    // 空段：没有可搬运的数据，与 `got == 0` 一样结束循环。
+                    let Option::Some(mut child) = segm.first_segm_ref() else {
+                        break;
+                    };
                     let limit = core::cmp::min(rest, child.least_count());
                     let dst = &mut out[offset..offset + limit];
                     // SAFETY: `MaybeUninit<u8>` 与 `u8` 布局相同，且 `dst` 是本地

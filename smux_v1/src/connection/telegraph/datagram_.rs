@@ -111,8 +111,8 @@ where
     }
 
     #[inline]
-    fn as_segm_ref<'f>(&'f mut self) -> SegmRef<'f, u8, Self::Reclaim<'f>> {
-        self.segm_.as_segm_ref()
+    fn first_segm_ref<'f>(&'f mut self) -> Option<SegmRef<'f, u8, Self::Reclaim<'f>>> {
+        self.segm_.first_segm_ref()
     }
 }
 

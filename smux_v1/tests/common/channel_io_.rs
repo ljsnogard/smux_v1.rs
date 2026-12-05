@@ -65,7 +65,11 @@ where
             let segm = outcome.as_mut().pick_left();
             match segm {
                 Some(segm) => {
-                    put = segm.as_segm_mut().clone_items_from_buff(&bytes[offset..]);
+                    put = match segm.first_segm_mut() {
+                        Some(mut child) => child.clone_items_from_buff(&bytes[offset..]),
+                        // 空段：按写入 0 处理，下面 break。
+                        None => 0usize,
+                    };
                 }
                 None => {
                     return Err(outcome
@@ -102,7 +106,10 @@ where
             let segm = outcome.as_mut().pick_left();
             match segm {
                 Some(segm) => {
-                    let mut child = segm.as_segm_ref();
+                    // 空段：没有可搬运的数据，与 `got == 0` 一样结束循环。
+                    let Some(mut child) = segm.first_segm_ref() else {
+                        break;
+                    };
                     let limit = core::cmp::min(rest, child.least_count());
                     let dst = &mut out[offset..offset + limit];
                     // SAFETY: `MaybeUninit<u8>` 与 `u8` 布局相同、对齐相同（均为
@@ -147,7 +154,11 @@ where
         let segm = outcome.as_mut().pick_left();
         match segm {
             Some(segm) => {
-                put = segm.as_segm_mut().clone_items_from_buff(bytes);
+                put = match segm.first_segm_mut() {
+                    Some(mut child) => child.clone_items_from_buff(bytes),
+                    // 空段：按写入 0 处理。
+                    None => 0usize,
+                };
             }
             None => {
                 return Err(outcome

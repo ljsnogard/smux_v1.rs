@@ -89,9 +89,12 @@ where
             let demand = Demand::at_least(1usize);
             let mut outcome = TrBuffWrite::write_async(self, &demand).await;
             let put = match outcome.as_mut().pick_left() {
-                Option::Some(segm) => {
-                    segm.as_segm_mut().clone_items_from_buff(&bytes[offset..])
-                }
+                // 借出的写段可能为空：旧 `as_segm_mut()` 对空段返回空子段（写入 0），
+                // 新 API 用 `None` 表达同一情况，因此按写入 0 交给下面的检查收尾。
+                Option::Some(segm) => match segm.first_segm_mut() {
+                    Option::Some(mut child) => child.clone_items_from_buff(&bytes[offset..]),
+                    Option::None => 0usize,
+                },
                 Option::None => {
                     return Result::Err(match outcome.pick_right() {
                         Option::Some(err) => err,

@@ -306,7 +306,10 @@ impl PublicChunkIo_ {
             let mut outcome = ring.try_read(&demand);
             match outcome.as_mut().pick_left() {
                 Option::Some(segment) => {
-                    let mut child = segment.as_segm_ref();
+                    // 空段：没有可搬运的数据，与前缀未凑齐一样先退出循环。
+                    let Option::Some(mut child) = segment.first_segm_ref() else {
+                        break;
+                    };
                     let want = 2usize - state.prefix_len_;
                     let limit = core::cmp::min(want, child.least_count());
                     if limit == 0usize {
@@ -385,7 +388,10 @@ impl PublicChunkIo_ {
             let mut outcome = ring.try_read(&demand);
             match outcome.as_mut().pick_left() {
                 Option::Some(segment) => {
-                    let mut child = segment.as_segm_ref();
+                    // 空段：没有可搬运的数据，与 `limit == 0` 一样结束循环。
+                    let Option::Some(mut child) = segment.first_segm_ref() else {
+                        break;
+                    };
                     let limit = core::cmp::min(want - offset, child.least_count());
                     if limit == 0usize {
                         break;
@@ -450,7 +456,10 @@ impl PublicChunkIo_ {
             let mut outcome = ring.try_read(&demand);
             match outcome.as_mut().pick_left() {
                 Option::Some(segment) => {
-                    let mut child = segment.as_segm_ref();
+                    // 空段：没有可搬运的数据，与 `limit == 0` 一样结束循环。
+                    let Option::Some(mut child) = segment.first_segm_ref() else {
+                        break;
+                    };
                     let limit = core::cmp::min(dst.len() - offset, child.least_count());
                     if limit == 0usize {
                         break;
@@ -504,25 +513,29 @@ where
         let written = {
             let mut outcome = ring.try_write(&demand);
             match outcome.as_mut().pick_left() {
-                Option::Some(segment) => {
-                    let mut child = segment.as_segm_mut();
-                    let limit = core::cmp::min(rest, child.least_count());
-                    if limit == 0usize {
-                        0usize
-                    } else {
-                        // SAFETY: `u8` 与 `MaybeUninit<u8>` 布局相同、对齐相同（均为 1）；
-                        // 源切片来自本函数独占的 `bytes`，目标段由 `try_write` 借出，
-                        // `limit` 已按段可容量取小。
-                        let src = unsafe {
-                            core::slice::from_raw_parts(
-                                bytes[offset..offset + limit].as_ptr() as *const MaybeUninit<u8>,
-                                limit,
-                            )
-                        };
-                        // SAFETY: 源与目标都是 `u8` 的位拷贝，`src` 的生命周期覆盖本次调用。
-                        unsafe { child.move_items_from_buff(src) }
+                Option::Some(segment) => match segment.first_segm_mut() {
+                    Option::Some(mut child) => {
+                        let limit = core::cmp::min(rest, child.least_count());
+                        if limit == 0usize {
+                            0usize
+                        } else {
+                            // SAFETY: `u8` 与 `MaybeUninit<u8>` 布局相同、对齐相同（均为 1）；
+                            // 源切片来自本函数独占的 `bytes`，目标段由 `try_write` 借出，
+                            // `limit` 已按段可容量取小。
+                            let src = unsafe {
+                                core::slice::from_raw_parts(
+                                    bytes[offset..offset + limit].as_ptr()
+                                        as *const MaybeUninit<u8>,
+                                    limit,
+                                )
+                            };
+                            // SAFETY: 源与目标都是 `u8` 的位拷贝，`src` 的生命周期覆盖本次调用。
+                            unsafe { child.move_items_from_buff(src) }
+                        }
                     }
-                }
+                    // 空段：没有可写空间，与 `limit == 0` 一样按「无进展」处理。
+                    Option::None => 0usize,
+                },
                 Option::None => {
                     return match outcome.pick_right() {
                         Option::Some(err) if err.err_tag() == WriteErrTag::Stuffed => {
@@ -702,8 +715,11 @@ mod tests_ {
         let src = unsafe {
             core::slice::from_raw_parts(bytes.as_ptr() as *const MaybeUninit<u8>, bytes.len())
         };
-        // SAFETY: 段只在本函数内独占使用，写入量由段容量与源长度共同限定。
-        unsafe { segm.as_segm_mut().move_items_from_buff(src) };
+        // 空段：没有可写空间，与旧的空子段一样不写入任何内容。
+        if let Option::Some(mut child) = segm.first_segm_mut() {
+            // SAFETY: 段只在本函数内独占使用，写入量由段容量与源长度共同限定。
+            unsafe { child.move_items_from_buff(src) };
+        }
     }
 
     /// 测试一个 chunk 的长度前缀 + 内容能被原样读回。

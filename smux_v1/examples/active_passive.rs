@@ -289,9 +289,11 @@ where
             let demand = Demand::at_least(1usize);
             let mut outcome = ring_tx.write_async(&demand).await;
             let put = match outcome.as_mut().pick_left() {
-                Option::Some(segm) => {
-                    segm.as_segm_mut().clone_items_from_buff(&bytes[off..])
-                }
+                Option::Some(segm) => match segm.first_segm_mut() {
+                    Option::Some(mut child) => child.clone_items_from_buff(&bytes[off..]),
+                    // 空段：与旧的空子段一样按写入 0 处理（下面收工）。
+                    Option::None => 0usize,
+                },
                 // 环被拆掉：收工。
                 Option::None => return,
             };
@@ -319,7 +321,10 @@ where
                 // 环被拆掉（smux 侧 `Tx` 已被 drop）：收工。
                 return;
             };
-            let mut child = segm.as_segm_ref();
+            // 空段：没有可搬运的数据，收工。
+            let Option::Some(mut child) = segm.first_segm_ref() else {
+                return;
+            };
             let n = child.least_count();
             let mut dst: Vec<MaybeUninit<u8>> =
                 (0..n).map(|_| MaybeUninit::uninit()).collect();

@@ -244,7 +244,11 @@ where
             .may_cancel_with(cancel.child_token())
             .await;
         let put = match outcome.as_mut().pick_left() {
-            Option::Some(segm) => segm.as_segm_mut().clone_items_from_buff(bytes),
+            Option::Some(segm) => match segm.first_segm_mut() {
+                Option::Some(mut child) => child.clone_items_from_buff(bytes),
+                // 空段：与旧的空子段一致，按写入 0 走下面的错误收尾。
+                Option::None => 0usize,
+            },
             Option::None => {
                 return Result::Err(
                     outcome

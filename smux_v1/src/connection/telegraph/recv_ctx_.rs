@@ -167,10 +167,11 @@ fn write_all_(writer: &mut BufferedTx, mut bytes: &[u8]) -> bool {
         let demand = Demand::at_least(1usize);
         let mut outcome = writer.try_write(&demand);
         let put = match outcome.as_mut().pick_left() {
-            Option::Some(segm) => {
-                let mut child = segm.as_segm_mut();
-                child.clone_items_from_buff(bytes)
-            }
+            Option::Some(segm) => match segm.first_segm_mut() {
+                Option::Some(mut child) => child.clone_items_from_buff(bytes),
+                // 空段：按写入 0 处理，下面返回 `false`。
+                Option::None => 0usize,
+            },
             Option::None => 0usize,
         };
         if put == 0usize {

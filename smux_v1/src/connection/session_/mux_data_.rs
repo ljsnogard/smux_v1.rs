@@ -82,7 +82,10 @@ where
             Option::Some(segm) => segm,
             Option::None => return Result::Err(MuxError::Closed),
         };
-        let put = writable.as_segm_mut().clone_items_from_buff(head_left);
+        let put = match writable.first_segm_mut() {
+            Option::Some(mut child) => child.clone_items_from_buff(head_left),
+            Option::None => 0usize,
+        };
         if put == 0usize {
             return Result::Err(MuxError::Closed);
         }
@@ -98,9 +101,15 @@ where
             Option::None => return Result::Err(MuxError::Closed),
         };
         let moved = {
-            let mut dst = writable.as_segm_mut();
+            // 空写段或空源段：没有可搬运的数据，与搬运 0 字节同样按关闭处理。
+            let Option::Some(mut dst) = writable.first_segm_mut() else {
+                return Result::Err(MuxError::Closed);
+            };
             let mut src = match payload_segm.as_mut() {
-                Option::Some(segm) => segm.as_segm_ref(),
+                Option::Some(segm) => match segm.first_segm_ref() {
+                    Option::Some(src) => src,
+                    Option::None => return Result::Err(MuxError::Closed),
+                },
                 Option::None => return Result::Err(MuxError::Closed),
             };
             // **按本条剩余长度精确裁剪源段**：`move_items_to_segm` 是整段搬运，不裁剪
