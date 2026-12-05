@@ -15,6 +15,7 @@ use core::{future::poll_fn, pin::pin, task::Poll};
 
 use abs_cancel::{NonCancellableToken, TrCancellationToken};
 use abs_smux::dock::TrDock;
+use mm_ptr::Owned;
 
 use crate::{
     connection::{
@@ -189,49 +190,39 @@ pub(crate) async fn main_loop_async_<C, K>(
     C: TrConnCfg,
     K: TrCancellationToken,
 {
-    // 公共 RX 的整帧暂存：连接一次分配，容量就是一个最大帧。走连接级临时对象域，
-    // 不再为它单独配置分配器（见 `dev-notes/sw-scope-20261028-2130.md`）。
-    let rx_scratch_retain = match crate::connection::alloc_zeroed_bytes_async_(
-        shared.reg_().scope_(),
+    // 公共 RX 的整帧暂存：连接一次分配，容量就是一个最大帧。走注入的结构分配器
+    // （`Owned<[u8], RegistryAlloc>`，**同步**分配），不再依赖临时对象域。
+    // 零初始化只是为了拿到已初始化的 `[u8]`；暂存内容随后会被整帧覆盖。
+    let Result::Ok(mut rx_scratch) = Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
         shared.max_packet_size_(),
-    )
-    .await
-    {
-        Result::Ok(retain) => retain,
-        Result::Err(_) => {
-            exit_(&ctl);
-            return;
-        }
+        |_i, slot| {
+            slot.write(0u8);
+        },
+        shared.reg_().registry_alloc_(),
+    ) else {
+        exit_(&ctl);
+        return;
     };
-    let mut rx_scratch = rx_scratch_retain
-        .try_owning()
-        .expect("刚分配的暂存应当可独占");
 
     // 建流期 message 缓冲：每次 `OPEN` / `ACCEPT` / `REJECT` 都要从 message ring
-    // 读一条载荷；它属于**重复性**临时分配。这里先借用连接级 Scope 分配一块固定
-    // 缓冲（整条连接只分配一次），避免每请求一个全局 `Vec`；每循环 Scope 留给
-    // 后面的每轮临时对象（见 `dev-notes/alloc-ownership-20261029-0230.md`）。
+    // 读一条载荷；它属于**重复性**临时分配。这里用注入的结构分配器分配一块固定
+    // 缓冲（整条连接只分配一次），避免每请求一个全局 `Vec`。
     let msg_cap = shared.pending_msg_cap_();
     // 缓冲装的是**分块编码**（`*chunk + 0x0000`）：比内容多出每块 2 字节前缀与 2
     // 字节终止块；空 message 也占 2 字节。
     let msg_framed_cap =
         crate::connection::public_channel_::PublicChunkIo_::framed_message_len_(msg_cap);
     // `cap == 0` 时仍分配 1 字节，避免零长度布局。
-    let msg_retain = match crate::connection::alloc_zeroed_bytes_async_(
-        shared.reg_().scope_(),
+    let Result::Ok(mut msg_buf) = Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
         msg_framed_cap.max(1usize),
-    )
-    .await
-    {
-        Result::Ok(retain) => retain,
-        Result::Err(_) => {
-            exit_(&ctl);
-            return;
-        }
+        |_i, slot| {
+            slot.write(0u8);
+        },
+        shared.reg_().registry_alloc_(),
+    ) else {
+        exit_(&ctl);
+        return;
     };
-    let mut msg_buf = msg_retain
-        .try_owning()
-        .expect("刚分配的 message 缓冲应当可独占");
     let mut public_read = MainPublicRead_::new_();
     let mut tick = MainTickStateOf_::<C>::new_();
 

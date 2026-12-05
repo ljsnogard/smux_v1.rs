@@ -11,6 +11,7 @@ use abs_smux::chan::{
     RingBuffAlloc, TrChannelHalf, TrChannelHandle, TrPrepareRing,
 };
 use gen_mcf2::gen_may_cancel_future;
+use mm_ptr::Owned;
 
 use crate::{
     connection::{
@@ -424,15 +425,17 @@ where
     // 开场消息，**不能覆盖**——它的 welcome 参数没有意义，按要求忽略。
     if !handle.is_initiator_ {
         let cap = conn.core_().config_().pending_msg_capacity();
-        let payload_retain = crate::connection::alloc_zeroed_bytes_async_(
-            conn.core_().reg_().scope_(),
-            cap.saturating_add(1usize),
-        )
-        .await
-        .map_err(|_| HandleError::Mux(MuxError::Closed))?;
-        let mut payload = payload_retain
-            .try_owning()
-            .expect("刚分配的 welcome 缓冲应当可独占");
+        let Result::Ok(mut payload) =
+            Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
+                cap.saturating_add(1usize),
+                |_i, slot| {
+                    slot.write(0u8);
+                },
+                conn.core_().reg_().registry_alloc_(),
+            )
+        else {
+            return Result::Err(HandleError::Mux(MuxError::Closed));
+        };
         let filled =
             read_available_into_slice_(welcome, &mut payload[..], cancel.child_token()).await;
         // 读到 `cap + 1` 字节即超长：在写 ring 之前拒绝，避免发半条 / 超长帧。
@@ -862,15 +865,17 @@ where
     // 取消只能截断「理由载荷」，不能不让拒绝发生：先记下取消，照常裁决。
     let cancelled = cancel.is_cancelled();
     let cap = conn.core_().config_().pending_msg_capacity();
-    let payload_retain = crate::connection::alloc_zeroed_bytes_async_(
-        conn.core_().reg_().scope_(),
-        cap.saturating_add(1usize),
-    )
-    .await
-    .map_err(|_| HandleError::Mux(MuxError::Closed))?;
-    let mut payload = payload_retain
-        .try_owning()
-        .expect("刚分配的 reason 缓冲应当可独占");
+    let Result::Ok(mut payload) =
+        Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
+            cap.saturating_add(1usize),
+            |_i, slot| {
+                slot.write(0u8);
+            },
+            conn.core_().reg_().registry_alloc_(),
+        )
+    else {
+        return Result::Err(HandleError::Mux(MuxError::Closed));
+    };
     let written = read_available_into_slice_(reason, &mut payload[..], cancel.child_token()).await;
     if written > cap {
         handle.settled_ = true;

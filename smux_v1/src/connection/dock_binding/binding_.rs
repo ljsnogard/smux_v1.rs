@@ -10,7 +10,7 @@ use abs_smux::{
     dock::TrDock,
 };
 use gen_mcf2::gen_may_cancel_future;
-use mm_ptr::Shared;
+use mm_ptr::{Owned, Shared};
 
 use crate::{
     connection::{
@@ -322,18 +322,21 @@ where
         }
     };
 
-    // 2. 把开场消息搬进句柄（`OPEN` 要等 `accept_async` 才发）。缓冲来自连接级
-    // Scope，容量是 `cap + 1`：读到 `cap + 1` 字节就说明超长，在写 ring 之前拒绝。
+    // 2. 把开场消息搬进句柄（`OPEN` 要等 `accept_async` 才发）。缓冲由注入的结构
+    // 分配器同步分配，容量是 `cap + 1`：读到 `cap + 1` 字节就说明超长，在写 ring
+    // 之前拒绝。
     let cap = conn.core_().config_().pending_msg_capacity();
-    let payload_retain = crate::connection::alloc_zeroed_bytes_async_(
-        conn.core_().reg_().scope_(),
-        cap.saturating_add(1usize),
-    )
-    .await
-    .map_err(|_| BindingError::Closed)?;
-    let mut payload = payload_retain
-        .try_owning()
-        .expect("刚分配的 message 缓冲应当可独占");
+    let Result::Ok(mut payload) =
+        Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
+            cap.saturating_add(1usize),
+            |_i, slot| {
+                slot.write(0u8);
+            },
+            conn.core_().reg_().registry_alloc_(),
+        )
+    else {
+        return Result::Err(BindingError::Closed);
+    };
     let filled = read_available_into_slice_(message, &mut payload[..], cancel.child_token()).await;
     if filled > cap {
         return Result::Err(BindingError::Mux(MuxError::FrameTooLarge));

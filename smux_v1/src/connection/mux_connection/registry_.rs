@@ -1201,6 +1201,10 @@ where
     /// 频率高于注册表写锁，放进来只会把两把锁串在一起。
     scope_: Scope,
 
+    /// 连接内部结构分配器的**锁外克隆**：临时缓冲（`Owned<[u8], _>` / `Vec::new_in`）
+    /// 与连接级 arena 的页来源都用它。取用不必等注册表锁——它与锁内的
+    /// `RegistryInner_.alloc_` 指向同一个分配器实例（`AllocatorClone` 语义）。
+    alloc_: C::RegistryAlloc,
 }
 
 impl<C> Clone for ChannelRegistry_<C>
@@ -1214,6 +1218,8 @@ where
             loops_: self.loops_.clone(),
             // 域句柄按值克隆：只增加句柄计数，不复制域内的对象。
             scope_: self.scope_.clone(),
+            // 分配器句柄按值克隆：只加共享计数，不复制分配器状态。
+            alloc_: self.alloc_.clone(),
             // 邮箱按值克隆：生产端共享同一条队列，消费端因此有**多个** drain 者。
         }
     }
@@ -1329,6 +1335,14 @@ where
     /// 取**连接级临时对象域**的句柄（`Tcs_` 与循环暂存从这里分配）。
     pub(crate) fn scope_(&self) -> &Scope {
         &self.scope_
+    }
+
+    /// 取**连接内部结构分配器**的锁外克隆（临时缓冲 `Owned<[u8], _>` 用）。
+    ///
+    /// 这是同步访问器：临时缓冲在循环启动时分配一次、每请求 / 每轮复用，不应为了取
+    /// 一个分配器句柄去等注册表读写锁。
+    pub(crate) fn registry_alloc_(&self) -> C::RegistryAlloc {
+        self.alloc_.clone()
     }
 
     /// 释放所有「两个方向都已在协议层收尾」的子流身份（`main_loop` 专用）。
@@ -1501,6 +1515,9 @@ where
                 ReadAttachBuf_::<C>::new(),
                 attach_alloc,
             );
+        // 锁外的分配器克隆：注册表根对象持有同一个实例的另一份句柄，`alloc_` 留一份
+        // 给临时缓冲 / arena 页来源同步取用（`alloc` 随后会被 move 进根对象）。
+        let alloc_ = alloc.clone();
         // 锁外共享状态与锁内的表放在**同一个根对象**里：每连接一次分配。
         ChannelRegistry_ {
             root_: Shared::new(
@@ -1529,6 +1546,7 @@ where
             ),
             loops_: loops,
             scope_,
+            alloc_,
         }
     }
 

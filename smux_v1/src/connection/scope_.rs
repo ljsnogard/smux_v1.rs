@@ -51,13 +51,13 @@
 extern crate alloc;
 
 use core::{
-    alloc::{Allocator, Layout},
+    alloc::Allocator,
     ptr,
     sync::atomic::AtomicPtr,
 };
 use std::sync::OnceLock;
 
-use sw_scope::{IntoEmplace, Retain, RootScope, Scope, ScopeError, TrScope, TrScopeInnerConfig};
+use sw_scope::{RootScope, Scope, ScopeError, TrScopeInnerConfig};
 
 use crate::x_deps::sw_scope;
 
@@ -147,7 +147,7 @@ pub(crate) struct LoopScope_ {
 
 #[allow(dead_code, reason = "R2 起由 main_loop 的每请求临时对象接线")]
 impl LoopScope_ {
-    /// 取域句柄，供 [`alloc_zeroed_bytes_async_`] 使用。
+    /// 取域句柄（每循环临时对象与测试用）。
     pub(crate) fn scope_(&self) -> &Scope {
         &self.scope_
     }
@@ -178,35 +178,6 @@ where
     Result::Ok(LoopScope_ { scope_ })
 }
 
-/// 在临时对象域里放一块**零初始化**的 `[u8]`。
-///
-/// 这是循环暂存的分配入口：调用方拿到 `Retain<[u8]>` 后，用
-/// [`try_owning`](Retain::try_owning) 借出 `Owning<[u8]>`，再把 `&mut [u8]` 交给
-/// 搬运逻辑。零初始化让“只写不读”的暂存也能安全地按 `[u8]`（而不是
-/// `[MaybeUninit<u8>]`）使用。
-///
-/// # Errors
-///
-/// `len` 对应的布局溢出，或域已关闭 / 池分配失败时返回 [`ScopeError`]。
-pub(crate) async fn alloc_zeroed_bytes_async_(
-    scope: &Scope,
-    len: usize,
-) -> Result<Retain<[u8]>, ScopeError> {
-    let layout = Layout::array::<u8>(len).map_err(|_| ScopeError::MallocFailed)?;
-    let emplace = IntoEmplace::<_, [u8]>::new(
-        |_layout, place: *mut [u8]| {
-            // SAFETY: `place` 指向 arena 按 `layout` 划出、尚未初始化的 `len` 字节
-            // 数据区；`write_bytes` 恰好写满这块区域，不越过布局边界。
-            unsafe { core::ptr::write_bytes(place.cast::<u8>(), 0u8, len) };
-        },
-        len,
-    );
-    // SAFETY: 上面的闭包写满布局指定的区域，`[u8]` 没有析构需求，满足
-    // `TrScope::emplace_async` 的安全契约。
-    let fut = unsafe { scope.emplace_async(layout, emplace) };
-    fut.await
-}
-
 /// 显式关闭连接级 Scope：强制清盘本域对象，随后由视图释放路径收尾。
 ///
 /// 消费的是一个**克隆句柄**，注册表里的原句柄不受影响；关闭标记对本域所有句柄
@@ -226,29 +197,5 @@ pub(crate) fn new_test_scope_() -> Scope {
     match Scope::new_in(conn_root_()) {
         Result::Ok(scope) => scope,
         Result::Err(_) => panic!("测试域创建失败"),
-    }
-}
-
-#[cfg(test)]
-mod tests_ {
-    use futures::executor::block_on;
-
-    use super::*;
-
-    /// 测试每循环域的守卫析构会显式关闭域。
-    /// - 手段：`new_loop_scope_` 建域并放一块 `[u8]`；drop 守卫后再尝试借用。
-    /// - 判断：drop 前 `try_sharing()` 为 `Some`；drop 后为 `None`（域已清盘）。
-    ///
-    /// Test goal: dropping the loop-scope guard explicitly closes its domain.
-    /// Method: create a loop scope and allocate a byte block; drop the guard, then borrow.
-    /// Assertion: `try_sharing()` is `Some` before the drop and `None` after it.
-    #[test]
-    fn loop_scope_drop_closes_domain_() {
-        let loop_scope = new_loop_scope_(alloc::alloc::Global).expect("建每循环域");
-        let retain =
-            block_on(alloc_zeroed_bytes_async_(loop_scope.scope_(), 8usize)).expect("放一块 [u8]");
-        assert!(retain.try_sharing().is_some());
-        drop(loop_scope);
-        assert!(retain.try_sharing().is_none());
     }
 }

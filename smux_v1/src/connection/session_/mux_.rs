@@ -4,6 +4,7 @@ use core::{future::poll_fn, ptr::NonNull, task::Poll};
 
 use abs_buff::TrBuffTryFlush;
 use abs_cancel::TrCancellationToken;
+use mm_ptr::Owned;
 
 use crate::{
     connection::{
@@ -276,15 +277,17 @@ pub(crate) async fn mux_loop_async_<C, K>(
     // park 期间被合并提示唤醒时，把掩码带到这里、在下一轮顶部统一处理。
     let mut pending_hints = 0u64;
     // 环段字节的搬出暂存：`clone_items_from_buff` / `move_items_to_buff` 需要一个
-    // 连续切片作为中间落点（段本身不能作为 `write_all_async_` 的源）。走连接级临时
-    // 对象域，整条连接只分配一次。
-    let scratch_retain = lock_or_exit_!(crate::connection::alloc_zeroed_bytes_async_(
-        shared.reg_.scope_(),
+    // 连续切片作为中间落点（段本身不能作为 `write_all_async_` 的源）。走注入的结构
+    // 分配器（`Owned<[u8], _>`，同步分配），整条连接只分配一次。
+    let Result::Ok(mut scratch) = Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
         K_MAX_DATA_CHUNK,
-    ));
-    let mut scratch = scratch_retain
-        .try_owning()
-        .expect("刚分配的搬出暂存应当可独占");
+        |_i, slot| {
+            slot.write(0u8);
+        },
+        shared.reg_.registry_alloc_(),
+    ) else {
+        return;
+    };
 
     loop {
         #[cfg(feature = "test-loop-probe")]

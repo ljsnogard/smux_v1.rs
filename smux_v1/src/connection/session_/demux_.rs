@@ -4,6 +4,7 @@ use core::future::poll_fn;
 
 use abs_buff::error::{TrTaggedError, WriteErrTag};
 use abs_cancel::TrCancellationToken;
+use mm_ptr::Owned;
 
 use crate::{
     connection::{
@@ -168,14 +169,17 @@ pub(crate) async fn demux_loop_async_<C, K>(
     let mut gone = alloc::vec::Vec::new_in(alloc);
 
     // 控制帧的暂存：只用于「帧头解析完成、载荷已经整块在环上」之后的取载荷。
-    // 连接级环本身已经是暂存，因此这里只需要容纳**一帧**的最大载荷。
-    let payload_retain = lock_or_exit_!(crate::connection::alloc_zeroed_bytes_async_(
-        shared.reg_.scope_(),
+    // 连接级环本身已经是暂存，因此这里只需要容纳**一帧**的最大载荷。走注入的结构
+    // 分配器（`Owned<[u8], _>`，同步分配），整条连接只分配一次。
+    let Result::Ok(mut payload) = Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
         shared.max_packet_size_,
-    ));
-    let mut payload = payload_retain
-        .try_owning()
-        .expect("刚分配的载荷暂存应当可独占");
+        |_i, slot| {
+            slot.write(0u8);
+        },
+        shared.reg_.registry_alloc_(),
+    ) else {
+        return;
+    };
 
     loop {
         if cancel.is_cancelled() {
