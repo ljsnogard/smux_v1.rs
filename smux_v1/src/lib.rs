@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), no_std)]
 #![feature(allocator_ext)]
 // `BTreeMap` / `BTreeSet` 的分配器参数（`new_in`）另有独立 feature 门；注册表的三张
 // 索引表都要用它指定分配器，因此与 `allocator_api` 一并打开。
@@ -10,7 +11,10 @@
 
 extern crate alloc;
 
-#[cfg(test)]
+// 库构建（含集成测试链接的正常库）是 `no_std`；单元测试（`cfg(test)`）保留 std。
+// `test-loop-probe` 是测试专用 feature（`loop_probe_` 用 `std::thread_local!`），
+// 但它也会出现在「集成测试链接的正常库」构建里，因此需要显式引入 std。
+#[cfg(all(not(test), feature = "test-loop-probe"))]
 extern crate std;
 
 /// 测试共用的多运行时支撑：`multi_art_test_!`。
