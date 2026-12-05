@@ -17,15 +17,15 @@
 //! - `Abandoned` 由等待 future 的 `Drop` 置上（取消 / 放弃）：`main_loop` 仍会完成
 //!   协议动作，只是 `set_` 发现没人要就丢弃结果——**不能**因为没人等就跳过回帧。
 //!
-//! # 分配：连接级 arena 里的单层 std `Arc`
+//! # 分配：连接级 arena 里的单层 `alloc::sync::Arc`
 //!
 //! 完成源本体 `TcsInner_<T>` 放在**每连接一个**的连接级 bump arena
-//! （[`ConnArena_`]）里，句柄是**单层 std** [`Arc<TcsInner_<T>, ConnArena_<C>>`]
+//! （[`ConnArena_`]）里，句柄是**单层** [`Arc<TcsInner_<T>, ConnArena_<C>>`]（`alloc::sync`）
 //! （别名 [`TcsOf_`]）：
 //!
 //! - `Arc::try_new_in(value, arena.clone())` 把 `ArcInner` 控制块与数据一起分在
 //!   arena 里（`Tcs_::new_` 因此是**同步**的，返回 `Result<_, AllocError>`）；
-//! - `Arc` 句柄自带的 `alloc` 字段持一份 arena 克隆，**最后一个句柄 Drop 时**由 std
+//! - `Arc` 句柄自带的 `alloc` 字段持一份 arena 克隆，**最后一个句柄 Drop 时**由 `Arc`
 //!   依次「析构数据 → 归还块 → 析构 alloc（arena 计数递减）」；连接关闭因此不需要
 //!   显式「关闭临时对象域」，也不会出现「域已清盘」这个运行期判空分支；
 //! - 每次访问直接解引用 `Arc`（不再有旧临时对象域方案的「视图借用」状态 CAS）。
@@ -46,8 +46,8 @@ use core::{
 };
 
 use abs_sync::may_break::TrMayBreak;
+use alloc::sync::Arc;
 use atomic_sync::mutex::preemptive::SpinningMutexOwned;
-use std::sync::Arc;
 
 use crate::{
     connection::{ConnArena_, TcsOf_, TrConnAllocCfg},

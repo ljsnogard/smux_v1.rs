@@ -5,11 +5,11 @@
 //!
 //! - **每连接一个 arena**：[`BumpListAlloc`] 是纯句柄（一个指针宽），`Clone` 只增加
 //!   第一页 Core 的引用计数，最后一个句柄析构时才把所有页归还给底层分配器；
-//! - **完成源用单层 std `Arc`**：`Arc::try_new_in(value, arena.clone())` 把 `ArcInner`
+//! - **完成源用单层 `alloc::sync::Arc`**：`Arc::try_new_in(value, arena.clone())` 把 `ArcInner`
 //!   控制块与数据**一起**分在 arena 里；`Arc` 句柄自带的 `alloc` 字段持一份 arena
 //!   克隆来保活。因此：
 //!   - 不再需要显式「关闭连接级域」（旧 `close_conn_scope_`）——最后一个强引用
-//!     Drop 时 std 依次「析构数据 → 用 `alloc` 归还块 → 析构 `alloc`（arena 计数
+//!     Drop 时 `Arc` 依次「析构数据 → 用 `alloc` 归还块 → 析构 `alloc`（arena 计数
 //!     递减）」，释放与保活都由标准库保证；
 //!   - 没有第二层 `Arc`、没有自研引用计数头、**零新 unsafe**。
 //!
@@ -22,19 +22,20 @@
 //!
 //! # 依赖面
 //!
-//! arena 层只使用 `BumpListAlloc::{with_strategy, Allocator, Clone, Drop}` 与 std
-//! `Arc`（`Arc` 的克隆 / 释放所需的分配器可克隆性由 `bumplist_alloc` 自身提供，
+//! arena 层只使用 `BumpListAlloc::{with_strategy, Allocator, Clone, Drop}` 与
+//! `alloc::sync::Arc`（`Arc` 的克隆 / 释放所需的分配器可克隆性由 `bumplist_alloc` 自身提供，
 //! 已由 `ljsnogard/bumplist_alloc.rs#1` 定稿保留）。**不使用**任何带 `'a` 借用的
 //! 适配器（它会传染进 `MpmcChan<'static, …>`），也不使用 `Box` 借用。
 //!
 //! # `Send` / `Sync`
 //!
-//! 由 std 的条件 impl 给出：`BumpListAlloc<S, A>: Send + Sync` 要求 `A: Send`
+//! 由 `alloc::sync::Arc` 的条件 impl 给出：`BumpListAlloc<S, A>: Send + Sync` 要求 `A: Send`
 //! （`bumplist_alloc` 已实现），`Arc<T, A>: Send + Sync` 要求 `T: Send + Sync` 与
 //! `A: Send + Sync`。与旧 `Retain` 的条件 `Send`/`Sync` 约束一致。
 
+use alloc::sync::Arc;
+
 use bumplist_alloc::{BumpListAlloc, BumpListAllocError, PageSize, SegregatedFit};
-use std::sync::Arc;
 
 use crate::connection::{TrConnAllocCfg, TrMuxAllocConfig, tcs_::TcsInner_};
 
@@ -53,7 +54,7 @@ pub(crate) type ConnArena_<C> =
 /// 请求完成源的 `Arc` 句柄：控制块与数据都在连接级 arena 里。
 ///
 /// `T` 是完成源的结果类型；`C` 只用于定位连接配置（从而定位 arena 的页来源
-/// 分配器类型）。最后一个强引用 Drop 时 std 用句柄内的 `alloc` 归还块。
+/// 分配器类型）。最后一个强引用 Drop 时 `Arc` 用句柄内的 `alloc` 归还块。
 pub(crate) type TcsOf_<T, C> = Arc<TcsInner_<T>, ConnArena_<C>>;
 
 /// 用调用方注入的结构分配器建一个连接级 arena。
