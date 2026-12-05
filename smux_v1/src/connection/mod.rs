@@ -598,6 +598,7 @@
 //! 注意 `signal_`：它是「应用面 → 两个循环」的事件通道（承载控制帧、水位与拆流
 //! 通知）。把无界通道换成定容通道是**待办的优化**，见 §2.3 与 dev-notes §18。
 
+mod arena_;
 mod chan_cfg_;
 mod channel_handle;
 mod channel_half;
@@ -677,6 +678,11 @@ pub(crate) use control_state_::{
     ControlState_, HINT_MAIN_RELEASE, HINT_MAIN_RESET, HINT_MAIN_RETIRED, HINT_MAIN_TIMER,
     HINT_MAIN_TX_DRAINED, HINT_MAIN_WINDOW_DIRTY,
 };
+#[allow(unused_imports, reason = "C3 起由 tcs_ / registry_ 使用")]
+pub(crate) use arena_::{ConnArena_, TcsOf_, new_arena_};
+#[cfg(test)]
+#[allow(unused_imports, reason = "C3 起由测试改用 new_test_arena_")]
+pub(crate) use arena_::new_test_arena_;
 pub(crate) use scope_::alloc_zeroed_bytes_async_;
 #[cfg(test)]
 pub(crate) use scope_::new_test_scope_;

@@ -28,6 +28,10 @@ atomic_sync = { git = "https://gitee.com/lino_snsalias/abs_sync.rs.git" }
 bplus_tree_cmp = { git = "https://gitee.com/lino_snsalias/bplus_tree_cmp.git" }
 
 buffex = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", branch = "refactor/abs_buff" }
+# 连接级 bump arena（请求完成源 `Tcs_` 的载体）。开发期由本 workspace 的
+# `[patch]` 重定向到同级 `../bumplist_alloc.rs` 检出（同 `buffex` 的做法）；
+# 推送到 gitee 镜像后改成 gitee git 依赖 + `rev` 并删除 `[patch]`。
+bumplist_alloc = { git = "https://github.com/ljsnogard/bumplist_alloc.rs.git" }
 mm_ptr = { git = "https://gitee.com/lino_snsalias/mm_ptr.git", branch = "dev/0.2.0" }
 mpmc_chan = { git = "https://gitee.com/lino_snsalias/mpmc-chan.rs.git" }
 sw-scope = { git = "https://gitee.com/lino_snsalias/sw-scope.rs.git" }

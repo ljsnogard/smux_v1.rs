@@ -70,7 +70,7 @@ impl<T> fmt::Debug for Tcs_<T> {
 }
 
 /// 共享的完成源内容。
-struct TcsInner_<T> {
+pub(crate) struct TcsInner_<T> {
     /// 结果状态。
     state_: SpinningMutexOwned<TcsState_<T>>,
 
