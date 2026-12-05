@@ -72,7 +72,5 @@ pub mod x_deps {
 
     pub use mpmc_chan;
 
-    pub use sw_scope;
-
     pub use crc;
 }

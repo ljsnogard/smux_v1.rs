@@ -59,12 +59,13 @@ pub trait TrMuxAllocConfig {
 /// - [`Self::ChanOwnerAlloc`]：身份节点（`ChannelOwner_` / `DockBinding_` 等）；
 /// - [`Self::MpmcAlloc`]：会话内 `mpmc_chan` 通道（外层 `Arc` + 等待 chunk）。
 ///
-/// **临时对象原则上不走这里**：请求完成源（`Tcs_`）走连接级 `sw_scope::Scope`；
-/// 循环暂存目前仍借用连接级 Scope，后续按需迁入各自的每循环 `Scope`，见
-/// `connection::scope_` 与 `dev-notes/alloc-ownership-20261029-0230.md`。剩下的项
-/// 大多服务于要求 `Allocator` / `AllocatorClone` 的第三方结构，或连接级 `Shared`；
-/// 已知例外是建流期 message ring，它仍借用 `RegistryAlloc`（第三方 ring 要求
-/// `Allocator`），是否补 `MsgAlloc` 见该文档的待拍板项。
+/// **临时对象不走本 trait 的关联类型**：请求完成源（`Tcs_`）放在**每连接一个**的
+/// 连接级 bump arena（`connection::arena_`，页来源是本 trait 的
+/// [`Self::RegistryAlloc`]）里；循环暂存与建流期载荷缓冲同样同步借用
+/// [`Self::RegistryAlloc`]。剩下的项大多服务于要求 `Allocator` / `AllocatorClone`
+/// 的第三方结构，或连接级 `Shared`；已知例外是建流期 message ring，它仍借用
+/// `RegistryAlloc`（第三方 ring 要求 `Allocator`），是否补 `MsgAlloc` 见
+/// `dev-notes/alloc-ownership-20261029-0230.md` 的待拍板项。
 ///
 /// 本 trait **不要求 `'static`**；只有 [`Self::MpmcAlloc`] 的 GAT 在 `'a` 上带
 /// 生命周期约束——通道把分配器类型嵌进 `MpmcChan<'static, …>`，需要

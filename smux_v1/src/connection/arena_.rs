@@ -1,6 +1,6 @@
 //! 连接级 bump arena：`bumplist_alloc` 的 `SegregatedFit` 策略 + P8K 页。
 //!
-//! 本模块取代旧的 `scope_.rs`（`sw_scope::Scope`），只承载一类对象：请求完成源
+//! 本模块取代旧的 `scope_.rs`（其依赖的临时对象域库），只承载一类对象：请求完成源
 //! 本体 [`TcsInner_`]。设计定稿见 GitHub issue `ljsnogard/smux_v1.rs#1`（方案 A″）：
 //!
 //! - **每连接一个 arena**：[`BumpListAlloc`] 是纯句柄（一个指针宽），`Clone` 只增加
@@ -16,16 +16,16 @@
 //! # 页大小与开销
 //!
 //! 选 P8K：`SegregatedFit` 的第一页另带约 3 KiB 的页级索引区，首页 backing 实测
-//! **11400 B**（相对旧 sw-scope 每连接 64 KiB 页约 −82.6%）；一个 128 B 块在首页可
+//! **11400 B**（相对旧临时对象域方案每连接 64 KiB 页约 −82.6%）；一个 128 B 块在首页可
 //! 放约 53 个，超过首页容量时按需追加页。完成源每请求一个、并发在途数决定峰值页
 //! 数，`SegregatedFit` 保证块释放后按尺寸复用，不会随请求数线性增长。
 //!
-//! # 为什么不需要 `BumpListAllocRef`
+//! # 依赖面
 //!
-//! arena 层只使用 `BumpListAlloc::{with_strategy, Allocator, Clone, AllocatorClone,
-//! Drop}` 与 std `Arc`。`AllocatorClone for BumpListAlloc` 由
-//! `ljsnogard/bumplist_alloc.rs#1`（A2 + D）决定保留；不使用 `BumpListAllocRef`
-//! （它有 `'a` 借用，会传染进 `MpmcChan<'static, …>`）、也不使用 `Box` 借用。
+//! arena 层只使用 `BumpListAlloc::{with_strategy, Allocator, Clone, Drop}` 与 std
+//! `Arc`（`Arc` 的克隆 / 释放所需的分配器可克隆性由 `bumplist_alloc` 自身提供，
+//! 已由 `ljsnogard/bumplist_alloc.rs#1` 定稿保留）。**不使用**任何带 `'a` 借用的
+//! 适配器（它会传染进 `MpmcChan<'static, …>`），也不使用 `Box` 借用。
 //!
 //! # `Send` / `Sync`
 //!
@@ -41,14 +41,12 @@ use crate::connection::{TrConnAllocCfg, TrMuxAllocConfig, tcs_::TcsInner_};
 /// 连接级 arena 的页大小。
 ///
 /// P8K 的取舍见模块文档「页大小与开销」：首页 backing 11400 B，128 B 块首页约 53 个。
-#[allow(dead_code, reason = "C3 起由 ChannelRegistry_ 接线")]
 const K_ARENA_PAGE_SIZE: PageSize = PageSize::P8K;
 
 /// 连接级 bump arena：页来源是调用方注入的 [`TrMuxAllocConfig::RegistryAlloc`]。
 ///
 /// 纯句柄：`Clone` 只加引用计数、`Drop` 只在最后一个句柄时归还所有页。连接内的
 /// 完成源（[`TcsOf_`]）共享同一个 arena。
-#[allow(dead_code, reason = "C3 起由 ChannelRegistry_ / Tcs_ 接线")]
 pub(crate) type ConnArena_<C> =
     BumpListAlloc<SegregatedFit, <C as TrMuxAllocConfig>::RegistryAlloc>;
 
@@ -56,7 +54,6 @@ pub(crate) type ConnArena_<C> =
 ///
 /// `T` 是完成源的结果类型；`C` 只用于定位连接配置（从而定位 arena 的页来源
 /// 分配器类型）。最后一个强引用 Drop 时 std 用句柄内的 `alloc` 归还块。
-#[allow(dead_code, reason = "C3 起由 Tcs_ 接线")]
 pub(crate) type TcsOf_<T, C> = Arc<TcsInner_<T>, ConnArena_<C>>;
 
 /// 用调用方注入的结构分配器建一个连接级 arena。
@@ -72,7 +69,6 @@ pub(crate) type TcsOf_<T, C> = Arc<TcsInner_<T>, ConnArena_<C>>;
 /// - 底层分配器无法提供第一页。
 ///
 /// 三种情形都返回 [`BumpListAllocError`]，由调用方映射为连接级错误。
-#[allow(dead_code, reason = "C3 起由 ChannelRegistry_ 接线")]
 pub(crate) fn new_arena_<C>(
     alloc: <C as TrMuxAllocConfig>::RegistryAlloc,
 ) -> Result<ConnArena_<C>, BumpListAllocError>

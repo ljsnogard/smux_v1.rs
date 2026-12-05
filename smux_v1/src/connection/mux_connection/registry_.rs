@@ -149,8 +149,7 @@ use mpmc_chan::{MpmcBuf, MpmcChan, RecvAsync, SendError, TryRecvError, TrySendEr
 
 use crate::{
     connection::{
-        ConnArena_, Dock, MpmcChanCfg_, MuxError, TrConnAllocCfg,
-        arena_::new_arena_,
+        ConnArena_, Dock, MpmcChanCfg_, MuxError, TrConnAllocCfg, new_arena_,
         owner_::{
             AbortCode_, ChannelNotice, ChannelOwner_, LsnOwner_, TgOwner_,
             new_listener_owner_, new_owner_, new_telegraph_owner_,
@@ -2014,7 +2013,8 @@ where
     ///
     /// `msg_main_` 的读端读 outgoing、写端留给 incoming（`read_message_async` 用），
     /// 因此这里只借 `as_mut()`，不把整对 ring 取走。与旧的 `read_msg_outgoing_` 相比
-    /// 不再返回 `Vec<u8>`：`dst` 由 `main_loop` 从每循环 Scope 借出，`dst.len()` 就是
+    /// 不再返回 `Vec<u8>`：`dst` 由 `main_loop` 用注入分配器同步分配（`Owned<[u8], _>`），
+    /// `dst.len()` 就是
     /// 该方向允许的最大**分块编码**长度（`framed_message_len_(pending_msg_capacity)`）。
     /// 返回 `Some(len)` 表示读到了 `len` 字节分块编码（`0` 表示没有消息）；这些字节由
     /// `main_loop` 直接作为 `OPEN` / `ACCEPT` / `REJECT` 的载荷发出。

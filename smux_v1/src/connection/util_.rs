@@ -14,7 +14,8 @@ use crate::x_deps::{abs_buff, abs_cancel};
 /// 把 `src` 当前可用的字节读进调用方给的切片，返回实际写入长度。
 ///
 /// 作为「开场消息 / 拒绝理由 / welcome」的冷路径，本函数**不再自己分配**：调用方
-/// 用连接级 Scope 的临时缓冲（容量 = `pending_msg_capacity + 1`）传入，读满即停；
+/// 用注入分配器同步分配的临时缓冲（`Owned<[u8], _>`，容量 =
+/// `pending_msg_capacity + 1`）传入，读满即停；
 /// 随后由调用方判断「是否超过上限」。读取过程中遇到的任何错误（`Drained` /
 /// `Closing`）都按「消息到此为止」处理——这三处载荷在现行 `abs_smux` API 下没有明确
 /// 的长度语义（见 dev-notes §2.11）。

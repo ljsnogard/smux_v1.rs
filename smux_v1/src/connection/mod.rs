@@ -585,6 +585,7 @@
 //! | `mux_connection::registry_` | 统一身份表（channel / telegraph / listener / 宽限态）+ 反向索引；每条 channel 记录持有它的共享状态句柄 | —（内部） |
 //! | `sync_` / `owner_` | 通用共享单元（取消令牌 / 内联通知槽 / 注册表锁）/ **身份节点**与其类型化句柄（节点内部零堆分配） | —（内部） |
 //! | `signal_` / `frame_` / `ring_` / `error_` | 控制帧队列 / 线格式 / 环别名 / 错误 | —（内部） |
+//! | `arena_` | 连接级 bump arena（`BumpListAlloc<SegregatedFit>` + P8K）：`Tcs_` 的载体 | —（内部） |
 //! | `tcs_` | 请求完成源 `Tcs_`（`Pending` / `Done` / `Taken` / `Abandoned`） | —（内部，P0 已落、未接线） |
 //! | `public_channel_` | 公共子流的 chunked 读写原语（`PublicChunkIo_` / `ChunkReadState_`） | —（内部，P0 已落、未接线） |
 //! | `pending_msg_` | 建流期 message ring（`PendingMsgApp_` / `PendingMsgMain_`） | —（内部，P0 已落、未接线） |
@@ -617,7 +618,6 @@ mod owner_;
 mod pending_msg_;
 mod public_channel_;
 pub(crate) mod ring_;
-mod scope_;
 mod session_;
 mod signal_;
 mod slot_;
@@ -678,10 +678,8 @@ pub(crate) use control_state_::{
     ControlState_, HINT_MAIN_RELEASE, HINT_MAIN_RESET, HINT_MAIN_RETIRED, HINT_MAIN_TIMER,
     HINT_MAIN_TX_DRAINED, HINT_MAIN_WINDOW_DIRTY,
 };
-#[allow(unused_imports, reason = "C3 起由 tcs_ / registry_ 使用")]
 pub(crate) use arena_::{ConnArena_, TcsOf_, new_arena_};
 #[cfg(test)]
-#[allow(unused_imports, reason = "C3 起由测试改用 new_test_arena_")]
 pub(crate) use arena_::new_test_arena_;
 pub(crate) use main_loop::{EstablishRole_, MainLoopErr_, MainLoopReply_, MainLoopRequest_, TcsReply_, main_loop_async_};
 pub(crate) use tcs_::{TcsAbandonGuard_, Tcs_};

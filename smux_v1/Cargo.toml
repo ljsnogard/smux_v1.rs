@@ -34,7 +34,6 @@ buffex = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", branch = "refa
 bumplist_alloc = { git = "https://github.com/ljsnogard/bumplist_alloc.rs.git" }
 mm_ptr = { git = "https://gitee.com/lino_snsalias/mm_ptr.git", branch = "dev/0.2.0" }
 mpmc_chan = { git = "https://gitee.com/lino_snsalias/mpmc-chan.rs.git" }
-sw-scope = { git = "https://gitee.com/lino_snsalias/sw-scope.rs.git" }
 
 crc = { version = "3.4.*" }
 thiserror = { version = "2.0.*", default-features = false }
