@@ -34,6 +34,14 @@ pub(crate) enum EstablishRole_ {
 /// 一次请求的完整结果：成功时是 [`MainReply_`]，失败时是 [`MainErr_`]。
 pub(crate) type MainLoopResult_<C> = Result<MainLoopReply_<C>, MainLoopErr_>;
 
+/// 主循环请求的完成源句柄：结果类型固定为 [`MainLoopResult_`]。
+///
+/// 与 `connection::arena_::TcsOf_<T, C>`（完成源的**内层 `Arc`** 句柄）区分开：
+/// 本别名是**外层** `Tcs_` 完成源句柄，`C` 是**连接分配器配置**
+/// （`ConnAllocCfg_<C>`）。请求枚举里 8 个 `reply` 字段都用它收敛，避免每处重复写
+/// 结果类型。
+pub(crate) type TcsReply_<C> = Tcs_<MainLoopResult_<C>, C>;
+
 /// 送到 `main_loop` 的一条请求。
 pub(crate) enum MainLoopRequest_<C>
 where
@@ -45,7 +53,7 @@ where
         local_dock: Dock,
 
         /// 完成源。
-        reply: Tcs_<MainLoopResult_<C>>,
+        reply: TcsReply_<C>,
     },
 
     /// 登记 listener 身份。
@@ -57,7 +65,7 @@ where
         reserve: usize,
 
         /// 完成源。
-        reply: Tcs_<MainLoopResult_<C>>,
+        reply: TcsReply_<C>,
     },
 
     /// 为一条子流登记身份（`open_channel_async` 的第一步）。
@@ -69,7 +77,7 @@ where
         remote_dock: Dock,
 
         /// 完成源。
-        reply: Tcs_<MainLoopResult_<C>>,
+        reply: TcsReply_<C>,
     },
 
     /// 从 listener 的入向表里取一个待决请求（`income_async` 的一步）。
@@ -81,7 +89,7 @@ where
         local_dock: Dock,
 
         /// 完成源：`Inbound(Some(..))` 表示取到一条入向请求。
-        reply: Tcs_<MainLoopResult_<C>>,
+        reply: TcsReply_<C>,
     },
 
     /// 最终裁决：建环已完成，main 从 message ring 读载荷并组 `OPEN` / `ACCEPT`。
@@ -102,7 +110,7 @@ where
         initial_window: Credit,
 
         /// 完成源：帧写进公共 TX 后完成。
-        reply: Tcs_<MainLoopResult_<C>>,
+        reply: TcsReply_<C>,
     },
 
     /// 拒绝入向建流；reason 已写进 outgoing message ring。
@@ -120,7 +128,7 @@ where
         role_: EstablishRole_,
 
         /// 完成源。
-        reply: Tcs_<MainLoopResult_<C>>,
+        reply: TcsReply_<C>,
     },
 
     /// 开一条 telegraph 端点：登记身份并把两个环半部交给两个中心循环。
@@ -138,7 +146,7 @@ where
         writer_: crate::connection::ring_::BufferedTx,
 
         /// 完成源。
-        reply: Tcs_<MainLoopResult_<C>>,
+        reply: TcsReply_<C>,
     },
 
     /// 优雅关闭：进入「等待关闭」并交由 `main_loop` 推进，答复里给出「是否与对端收敛」。
@@ -148,7 +156,7 @@ where
     /// 完成，调用方拿到的是「收尾结果」而不是「被取消」。
     Close {
         /// 完成源。
-        reply: Tcs_<MainLoopResult_<C>>,
+        reply: TcsReply_<C>,
     },
 }
 
@@ -157,7 +165,7 @@ where
     C: TrConnAllocCfg + 'static,
 {
     /// 本次请求的完成源。
-    pub(crate) fn reply_(&self) -> Option<&Tcs_<MainLoopResult_<C>>> {
+    pub(crate) fn reply_(&self) -> Option<&TcsReply_<C>> {
         match self {
             MainLoopRequest_::Bind { reply, .. }
             | MainLoopRequest_::Listen { reply, .. }

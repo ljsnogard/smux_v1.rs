@@ -25,7 +25,7 @@ use crate::{
         frame_::{K_MAX_FRAME_HEADER, encode_header_},
         frame_parser_::decode_header_sync_,
         main_loop::{
-            EstablishRole_, MainLoopErr_, MainLoopReply_, MainLoopRequest_, MainLoopResult_,
+            EstablishRole_, MainLoopErr_, MainLoopReply_, MainLoopRequest_, TcsReply_,
         },
         TrConnAllocCfg,
         owner_::EstablishOutcome_,
@@ -36,7 +36,6 @@ use crate::{
         HINT_MAIN_RELEASE, HINT_MAIN_RESET, HINT_MAIN_RETIRED, HINT_MAIN_TIMER,
         HINT_MAIN_TX_DRAINED, HINT_MAIN_WINDOW_DIRTY,
         mux_connection::{K_CLOSE_NONE, K_CLOSE_TIMEOUT},
-        tcs_::Tcs_,
         signal_::{
             ControlFrame_, HINT_R_RELEASE, HINT_W_FIN_ENQUEUED, HINT_W_PEER_CLOSED,
             HINT_W_RELEASED, HINT_W_RESET_ENQUEUED, HINT_W_TX_CLOSED,
@@ -93,7 +92,7 @@ where
     ///
     /// 收尾发生时**先** `set_` 它、**再** `cancel_loops_()`，调用方拿到的是「收尾
     /// 结果」而不是「被取消」（设计稿 §6.3 / Q8）。
-    close_reply_: Option<Tcs_<MainLoopResult_<A>>>,
+    close_reply_: Option<TcsReply_<A>>,
 }
 
 impl<A> MainTickState_<A>
@@ -111,14 +110,14 @@ where
 
     /// 记下等待答复的 `Close` 请求；已有等待者时覆盖（旧的那条由 `set_` 的
     /// abandoned 语义自然丢弃——调用方已经放弃它）。
-    fn set_close_reply_(&mut self, reply: Tcs_<MainLoopResult_<A>>) {
+    fn set_close_reply_(&mut self, reply: TcsReply_<A>) {
         if let Option::Some(old) = self.close_reply_.replace(reply) {
             let _ = old.set_(Result::Ok(MainLoopReply_::Closed(false)));
         }
     }
 
     /// 取走等待答复的 `Close` 请求。
-    fn take_close_reply_(&mut self) -> Option<Tcs_<MainLoopResult_<A>>> {
+    fn take_close_reply_(&mut self) -> Option<TcsReply_<A>> {
         self.close_reply_.take()
     }
 
@@ -796,7 +795,7 @@ where
 async fn handle_close_request_<C>(
     shared: &MuxShared_<C>,
     tick: &mut MainTickStateOf_<C>,
-    reply: Tcs_<MainLoopResult_<crate::connection::ConnAllocCfg_<C>>>,
+    reply: TcsReply_<crate::connection::ConnAllocCfg_<C>>,
 ) where
     C: TrConnCfg,
 {
@@ -1781,8 +1780,7 @@ mod tests_ {
         dock: Dock,
     ) -> DockBinding<TestMuxConfig_> {
         let cancel = NonCancellableToken::new();
-        let scope = crate::connection::new_test_scope_();
-        let tcs = block_on_ready_(Tcs_::new_(&scope)).expect("测试域可用");
+        let tcs = Tcs_::new_(conn.core_().reg_().arena_()).expect("测试 arena 可用");
         let waiter = tcs.clone();
         let submitted = block_on_ready_(ctl.submit_async_(
             MainLoopRequest_::Bind {

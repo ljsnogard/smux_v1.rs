@@ -50,7 +50,6 @@ use crate::{
         Dock, TrConnCfg,
         control_state_::ControlState_,
         mux_connection::{ChannelRegistry_, ReserveErr_},
-        scope_::close_conn_scope_,
         sync_::CancelToken_,
     },
     metrics::{ConnCloseReason, TrMetricsSink},
@@ -307,11 +306,8 @@ where
             self.notify_timer_();
         }
 
-        // 关闭连接级临时对象域：拒绝后续放入，并尝试清盘本域对象。`try_flush_` 用
-        // `try_write`（非阻塞），因此本函数仍满足「不取锁、不阻塞」的硬纪律；仍有
-        // `Owning` / `Sharing` 视图的对象会跳过，等视图释放后重试。
-        //
-        // 放在最后：状态推进与指标上报必须先完成，清盘只负责归还临时内存。
-        close_conn_scope_(self.reg_.scope_());
+        // 连接级 arena **不需要**显式收尾：完成源 `Tcs_` 的 `Arc` 句柄各持一份 arena
+        // 克隆，最后一个强引用 Drop 时由 std 归还块并递减 arena 计数（issue #1 方案
+        // A″）。本函数因此仍然只做「状态推进 + 指标上报」，不取锁、不阻塞。
     }
 }

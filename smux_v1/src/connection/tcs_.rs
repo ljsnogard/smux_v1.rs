@@ -17,14 +17,20 @@
 //! - `Abandoned` 由等待 future 的 `Drop` 置上（取消 / 放弃）：`main_loop` 仍会完成
 //!   协议动作，只是 `set_` 发现没人要就丢弃结果——**不能**因为没人等就跳过回帧。
 //!
-//! # 分配
+//! # 分配：连接级 arena 里的单层 std `Arc`
 //!
-//! `Tcs_` 本体（`TcsInner_`）放在**连接级临时对象域**（`sw_scope::Scope`）里，用
-//! `Retain<TcsInner_<T>>` 当句柄。一次请求一次放入，生命周期远短于子流；域随连接
-//! 关闭显式清盘。理由与边界见 `dev-notes/sw-scope-20261028-2130.md` §4.1。
+//! 完成源本体 `TcsInner_<T>` 放在**每连接一个**的连接级 bump arena
+//! （[`ConnArena_`]）里，句柄是**单层 std** [`Arc<TcsInner_<T>, ConnArena_<C>>`]
+//! （别名 [`TcsOf_`]）：
 //!
-//! 每次访问都先 `try_sharing()` 借出视图：视图本身不存储，避免把借用生命周期塞进
-//! 请求结构；代价是每次访问一次状态 CAS（请求路径不是每帧热路径）。
+//! - `Arc::try_new_in(value, arena.clone())` 把 `ArcInner` 控制块与数据一起分在
+//!   arena 里（`Tcs_::new_` 因此是**同步**的，返回 `Result<_, AllocError>`）；
+//! - `Arc` 句柄自带的 `alloc` 字段持一份 arena 克隆，**最后一个句柄 Drop 时**由 std
+//!   依次「析构数据 → 归还块 → 析构 alloc（arena 计数递减）」；连接关闭因此不需要
+//!   显式「关闭临时对象域」，也不会出现「域已清盘」这个运行期判空分支；
+//! - 每次访问直接解引用 `Arc`（不再有旧 `sw_scope` 方案的 `try_sharing()` CAS）。
+//!
+//! 设计定稿见 GitHub issue `ljsnogard/smux_v1.rs#1`（方案 A″）。
 //!
 //! # 为什么 `state_` 与 `waker_` 用两把锁
 //!
@@ -34,34 +40,43 @@
 //! `None`（或旧 waker），而复检会看到 `Done` 并立刻返回 `Ready`。
 
 use core::{
+    alloc::AllocError,
     fmt,
     task::{Context, Poll, Waker},
 };
 
 use abs_sync::may_break::TrMayBreak;
 use atomic_sync::mutex::preemptive::SpinningMutexOwned;
-use sw_scope::{Retain, Scope, ScopeError};
+use std::sync::Arc;
 
-use crate::x_deps::{abs_sync, atomic_sync, sw_scope};
+use crate::{
+    connection::{ConnArena_, TcsOf_, TrConnAllocCfg},
+    x_deps::{abs_sync, atomic_sync},
+};
 
 /// 一次请求的完成源。
 ///
-/// 句柄可克隆：调用方持一份等待，`main_loop` 持一份 `set_`。克隆只增加 `Retain`
-/// 的弱计数，不复制结果。
-pub(crate) struct Tcs_<T> {
-    /// 完成源本体（域内对象）。
-    inner_: Retain<TcsInner_<T>>,
+/// 句柄可克隆：调用方持一份等待，`main_loop` 持一份 `set_`。克隆只增加 `Arc` 的
+/// 强引用计数，不复制结果。
+///
+/// 类型参数 `C` 是连接分配器配置：它只用于定位连接级 arena 的类型（页来源分配器），
+/// 因此同一连接内所有完成源共享一个 arena。
+pub(crate) struct Tcs_<T, C: TrConnAllocCfg + 'static> {
+    /// 完成源本体（连接级 arena 里的 `Arc`，控制块与数据同块）。
+    inner_: TcsOf_<T, C>,
 }
 
-impl<T> Clone for Tcs_<T> {
+impl<T, C: TrConnAllocCfg + 'static> Clone for Tcs_<T, C> {
     fn clone(&self) -> Self {
         Tcs_ {
-            inner_: self.inner_.clone(),
+            // 即 `Arc::clone`：强引用计数 +1，并克隆一份 arena 句柄进新句柄的
+            // `alloc` 字段（两次原子操作）。
+            inner_: Arc::clone(&self.inner_),
         }
     }
 }
 
-impl<T> fmt::Debug for Tcs_<T> {
+impl<T, C: TrConnAllocCfg + 'static> fmt::Debug for Tcs_<T, C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Tcs_")
             .field("state", &self.state_name_())
@@ -70,6 +85,9 @@ impl<T> fmt::Debug for Tcs_<T> {
 }
 
 /// 共享的完成源内容。
+///
+/// 由 [`TcsOf_`] 以 `Arc` 承载；本类型只被 `connection::arena_` 的类型别名与
+/// `tcs_` 自己引用，定义成 `pub(crate)` 是为了让别名能写出来。
 pub(crate) struct TcsInner_<T> {
     /// 结果状态。
     state_: SpinningMutexOwned<TcsState_<T>>,
@@ -93,31 +111,34 @@ enum TcsState_<T> {
     Abandoned,
 }
 
-impl<T> Tcs_<T> {
-    /// 在连接级临时对象域里建一个尚未完成的完成源。
+impl<T, C: TrConnAllocCfg + 'static> Tcs_<T, C> {
+    /// 在连接级 arena 里建一个尚未完成的完成源（**同步**分配）。
+    ///
+    /// [`Arc::try_new_in`] 把 `TcsInner_` 与 `ArcInner` 控制块一起分在 `arena` 里，
+    /// 因此句柄自身就保活 arena。
     ///
     /// # Errors
     ///
-    /// 域已关闭（连接正在收尾）或池分配失败时返回 [`ScopeError`]。
-    pub(crate) async fn new_(scope: &Scope) -> Result<Self, ScopeError> {
-        let inner_ = scope
-            .put_async(TcsInner_ {
+    /// arena 无法满足「控制块 + 数据」的布局时返回 [`AllocError`]（等价于 OOM /
+    /// 页耗尽）。调用方沿用自己的业务错误映射。
+    pub(crate) fn new_(arena: &ConnArena_<C>) -> Result<Self, AllocError> {
+        let inner_ = Arc::try_new_in(
+            TcsInner_ {
                 state_: SpinningMutexOwned::new_owned(TcsState_::Pending),
                 waker_: SpinningMutexOwned::new_owned(Option::None),
-            })
-            .await?;
+            },
+            // `A = BumpListAlloc<…>`：`ArcInner` 控制块也分在同一个 arena 里。
+            arena.clone(),
+        )?;
         Result::Ok(Tcs_ { inner_ })
     }
 
-    /// 提交结果；返回 `false` 表示等待方已放弃 / 值已被取走 / 域已清盘，结果被丢弃。
+    /// 提交结果；返回 `false` 表示等待方已放弃 / 值已被取走，结果被丢弃。
     ///
     /// 本方法不唤醒、不 `await`；唤醒在锁外做。重复调用是安全的（第二次起返回
     /// `false`），因此 `main_loop` 不必额外记录“是否已答复”。
     pub(crate) fn set_(&self, value: T) -> bool {
-        let Option::Some(inner) = self.inner_.try_sharing() else {
-            // 域已清盘：没有等待者能收到结果，按“已放弃”丢弃。
-            return false;
-        };
+        let inner: &TcsInner_<T> = &self.inner_;
         let accepted = {
             let mut session = inner.state_.lock_session();
             let mut guard = session
@@ -132,7 +153,7 @@ impl<T> Tcs_<T> {
             }
         };
         if accepted {
-            Self::wake_waiter_(&inner);
+            Self::wake_waiter_(inner);
         }
         accepted
     }
@@ -141,21 +162,18 @@ impl<T> Tcs_<T> {
     ///
     /// 登记 waker 之后**复检**状态，因此不会丢唤醒（见模块文档）。
     pub(crate) fn poll_wait_(&self, cx: &mut Context<'_>) -> Poll<Option<T>> {
-        let Option::Some(inner) = self.inner_.try_sharing() else {
-            // 域已清盘：完成源已失效，等价于等待方被取消。
-            return Poll::Ready(Option::None);
-        };
-        if let Option::Some(value) = Self::take_done_(&inner) {
+        let inner: &TcsInner_<T> = &self.inner_;
+        if let Option::Some(value) = Self::take_done_(inner) {
             return Poll::Ready(Option::Some(value));
         }
-        if Self::is_finished_(&inner) {
+        if Self::is_finished_(inner) {
             return Poll::Ready(Option::None);
         }
-        Self::register_waker_(&inner, cx);
-        if let Option::Some(value) = Self::take_done_(&inner) {
+        Self::register_waker_(inner, cx);
+        if let Option::Some(value) = Self::take_done_(inner) {
             return Poll::Ready(Option::Some(value));
         }
-        if Self::is_finished_(&inner) {
+        if Self::is_finished_(inner) {
             return Poll::Ready(Option::None);
         }
         Poll::Pending
@@ -164,11 +182,9 @@ impl<T> Tcs_<T> {
     /// 等待方放弃：把 `Pending` 置为 `Abandoned`，并清掉已登记的 waker。
     ///
     /// 已 `Done` 的结果保持原样（随最后一个句柄一起释放）；这样“先取到值、再丢弃
-    /// future”不会把值提前丢掉。域已清盘时无事可做。
+    /// future”不会把值提前丢掉。
     pub(crate) fn abandon_(&self) {
-        let Option::Some(inner) = self.inner_.try_sharing() else {
-            return;
-        };
+        let inner: &TcsInner_<T> = &self.inner_;
         let changed = {
             let mut session = inner.state_.lock_session();
             let mut guard = session
@@ -182,7 +198,7 @@ impl<T> Tcs_<T> {
             }
         };
         if changed {
-            Self::clear_waker_(&inner);
+            Self::clear_waker_(inner);
         }
     }
 
@@ -197,9 +213,7 @@ impl<T> Tcs_<T> {
 
     /// 等待方是否已经放弃。
     pub(crate) fn is_abandoned_(&self) -> bool {
-        let Option::Some(inner) = self.inner_.try_sharing() else {
-            return true;
-        };
+        let inner: &TcsInner_<T> = &self.inner_;
         let mut session = inner.state_.lock_session();
         let guard = session
             .lock()
@@ -263,9 +277,7 @@ impl<T> Tcs_<T> {
 
     /// 状态名（仅用于 `Debug`；不要求 `T: Debug`）。
     fn state_name_(&self) -> &'static str {
-        let Option::Some(inner) = self.inner_.try_sharing() else {
-            return "closed";
-        };
+        let inner: &TcsInner_<T> = &self.inner_;
         let mut session = inner.state_.lock_session();
         let guard = session
             .lock()
@@ -284,19 +296,19 @@ impl<T> Tcs_<T> {
 /// API future 在提交请求后把等待句柄包进本守卫：调用方取消 / 丢弃 future 时，
 /// `main_loop` 仍会完成协议动作，但 `set_` 会发现没人要而丢弃结果——不会把结果
 /// 泄漏到已放弃的等待方，也不会让 `main_loop` 卡在答复上。
-pub(crate) struct TcsAbandonGuard_<'a, T> {
+pub(crate) struct TcsAbandonGuard_<'a, T, C: TrConnAllocCfg + 'static> {
     /// 被守卫的等待句柄。
-    tcs_: &'a Tcs_<T>,
+    tcs_: &'a Tcs_<T, C>,
 }
 
-impl<'a, T> TcsAbandonGuard_<'a, T> {
+impl<'a, T, C: TrConnAllocCfg + 'static> TcsAbandonGuard_<'a, T, C> {
     /// 守卫一个等待句柄。
-    pub(crate) fn new_(tcs_: &'a Tcs_<T>) -> Self {
+    pub(crate) fn new_(tcs_: &'a Tcs_<T, C>) -> Self {
         TcsAbandonGuard_ { tcs_ }
     }
 }
 
-impl<T> Drop for TcsAbandonGuard_<'_, T> {
+impl<T, C: TrConnAllocCfg + 'static> Drop for TcsAbandonGuard_<'_, T, C> {
     fn drop(&mut self) {
         self.tcs_.abandon_();
     }
@@ -312,10 +324,11 @@ mod tests_ {
         task::{Context, Wake},
     };
 
-    use futures::executor::block_on;
-    use sw_scope::Scope;
-
     use super::*;
+    use crate::connection::{SingleConnAllocCfg, new_test_arena_};
+
+    /// 测试用的具体连接配置：所有用途回落到同一个内建分配器。
+    type TestCfg_ = SingleConnAllocCfg;
 
     /// 计数唤醒器：统计 `wake` 次数，用于断言确实被唤醒。
     struct CountingWake_ {
@@ -340,9 +353,9 @@ mod tests_ {
         (Waker::from(probe.clone()), probe)
     }
 
-    /// 在测试域里建一个完成源。
-    fn new_tcs_<T>(scope: &Scope) -> Tcs_<T> {
-        block_on(Tcs_::<T>::new_(scope)).expect("测试域应当可用")
+    /// 在测试 arena 里建一个完成源。
+    fn new_tcs_<T>(arena: &ConnArena_<TestCfg_>) -> Tcs_<T, TestCfg_> {
+        Tcs_::new_(arena).expect("测试 arena 应当可用")
     }
 
     /// 测试 `set_` 之后 `poll_wait_` 取到值，且第二次 poll 不再交出。
@@ -354,8 +367,8 @@ mod tests_ {
     /// Assertion: first poll is `Ready(Some(7))`; second is `Ready(None)`.
     #[test]
     fn tcs_set_then_poll_takes_value_once_() {
-        let scope = crate::connection::new_test_scope_();
-        let tcs = new_tcs_::<u32>(&scope);
+        let arena = new_test_arena_::<TestCfg_>();
+        let tcs = new_tcs_::<u32>(&arena);
         let (waker, _probe) = counting_waker_();
         let mut cx = Context::from_waker(&waker);
 
@@ -377,8 +390,8 @@ mod tests_ {
     /// Assertion: `Pending` first; wake count increases; `Ready(Some(9))` last.
     #[test]
     fn tcs_set_wakes_pending_waiter_() {
-        let scope = crate::connection::new_test_scope_();
-        let tcs = new_tcs_::<u32>(&scope);
+        let arena = new_test_arena_::<TestCfg_>();
+        let tcs = new_tcs_::<u32>(&arena);
         let (waker, probe) = counting_waker_();
         let mut cx = Context::from_waker(&waker);
 
@@ -410,8 +423,8 @@ mod tests_ {
         }
 
         let count = Arc::new(AtomicUsize::new(0usize));
-        let scope = crate::connection::new_test_scope_();
-        let tcs = new_tcs_::<DropProbe_>(&scope);
+        let arena = new_test_arena_::<TestCfg_>();
+        let tcs = new_tcs_::<DropProbe_>(&arena);
         tcs.abandon_();
         assert!(!tcs.set_(DropProbe_ {
             count_: count.clone(),
@@ -429,8 +442,8 @@ mod tests_ {
     /// Assertion: `Ready(Some(11))`; a second `set_` returns false.
     #[test]
     fn tcs_clone_shares_state_() {
-        let scope = crate::connection::new_test_scope_();
-        let tcs = new_tcs_::<u32>(&scope);
+        let arena = new_test_arena_::<TestCfg_>();
+        let tcs = new_tcs_::<u32>(&arena);
         let other = tcs.clone();
         let (waker, _probe) = counting_waker_();
         let mut cx = Context::from_waker(&waker);
@@ -453,8 +466,8 @@ mod tests_ {
     /// Assertion: `is_abandoned_()` is true; a later `set_(1)` returns false.
     #[test]
     fn tcs_abandon_guard_abandons_on_drop_() {
-        let scope = crate::connection::new_test_scope_();
-        let tcs = new_tcs_::<u32>(&scope);
+        let arena = new_test_arena_::<TestCfg_>();
+        let tcs = new_tcs_::<u32>(&arena);
         {
             let _guard = TcsAbandonGuard_::new_(&tcs);
         }
@@ -471,8 +484,8 @@ mod tests_ {
     /// Assertion: not abandoned; `Ready(Some(13))`.
     #[test]
     fn tcs_abandon_after_set_keeps_value_() {
-        let scope = crate::connection::new_test_scope_();
-        let tcs = new_tcs_::<u32>(&scope);
+        let arena = new_test_arena_::<TestCfg_>();
+        let tcs = new_tcs_::<u32>(&arena);
         let (waker, _probe) = counting_waker_();
         let mut cx = Context::from_waker(&waker);
 
@@ -485,23 +498,26 @@ mod tests_ {
         ));
     }
 
-    /// 测试域关闭后完成源失效：`set_` 返回 `false`，`poll_wait_` 返回 `Ready(None)`。
-    /// - 手段：`new_test_scope_()` 建完成源，`close()` 域，再访问完成源。
-    /// - 判断：`set_` 为假；`poll_wait_` 为 `Ready(None)`；`is_abandoned_` 为真。
+    /// 测试 `Tcs_` 在外部 arena 句柄析构后仍然可用：`Arc` 的 `alloc` 字段保活 arena。
+    /// - 手段：建 arena 与完成源后 `drop(arena)`，再 `set_(21)` 并 poll。
+    /// - 判断：`set_` 为真；poll 返回 `Ready(Some(21))`；过程不 panic、不 UAF。
     ///
-    /// Test goal: a closed domain makes the source fail closed.
-    /// Method: create the source, `close()` the domain, then touch the source.
-    /// Assertion: `set_` is false; `poll_wait_` is `Ready(None)`; `is_abandoned_` is true.
+    /// Test goal: a `Tcs_` keeps working after the outer arena handle is dropped: the
+    /// `Arc`'s `alloc` field keeps the arena alive.
+    /// Method: build an arena and a source, `drop(arena)`, then `set_(21)` and poll.
+    /// Assertion: `set_` is true; poll is `Ready(Some(21))`; no panic and no UAF.
     #[test]
-    fn tcs_closed_scope_reports_cancelled_() {
-        let scope = crate::connection::new_test_scope_();
-        let tcs = new_tcs_::<u32>(&scope);
+    fn tcs_survives_arena_handle_drop_() {
+        let arena = new_test_arena_::<TestCfg_>();
+        let tcs = new_tcs_::<u32>(&arena);
         let (waker, _probe) = counting_waker_();
         let mut cx = Context::from_waker(&waker);
 
-        scope.close();
-        assert!(!tcs.set_(1u32));
-        assert!(matches!(tcs.poll_wait_(&mut cx), Poll::Ready(Option::None)));
-        assert!(tcs.is_abandoned_());
+        drop(arena);
+        assert!(tcs.set_(21u32));
+        assert!(matches!(
+            tcs.poll_wait_(&mut cx),
+            Poll::Ready(Option::Some(21u32))
+        ));
     }
 }

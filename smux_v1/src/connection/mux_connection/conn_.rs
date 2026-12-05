@@ -486,9 +486,8 @@ where
         return Result::Err(BindError::Mux(MuxError::Closed));
     }
     // 一次请求 + 完成源：登记动作由 `main_loop`（身份表唯一写者）执行。
-    let tcs = match Tcs_::new_(conn.core_().reg_().scope_()).await {
-        Result::Ok(tcs) => tcs,
-        Result::Err(_) => return Result::Err(BindError::Mux(MuxError::Closed)),
+    let Result::Ok(tcs) = Tcs_::new_(conn.core_().reg_().arena_()) else {
+        return Result::Err(BindError::Mux(MuxError::Closed));
     };
     let waiter = tcs.clone();
     // 等待方取消 / 丢弃 future 时放弃结果；`main_loop` 在登记前后都会检查
@@ -573,9 +572,8 @@ where
         return false;
     }
 
-    let tcs = match Tcs_::new_(core.reg_().scope_()).await {
-        Result::Ok(tcs) => tcs,
-        Result::Err(_) => return false,
+    let Result::Ok(tcs) = Tcs_::new_(core.reg_().arena_()) else {
+        return false;
     };
     let waiter = tcs.clone();
     // 调用方取消 / 丢弃 future 时放弃结果；main 在答复前检查 `is_abandoned_`。

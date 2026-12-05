@@ -336,9 +336,8 @@ where
 
     // 2. 登记身份 + 投递两个环半部：**都归 `main_loop`**（身份表唯一写者，I3）。
     //    请求里带环半部（`TgAttach` 不可位化），main 登记后直接投两条事件。
-    let tcs = match Tcs_::new_(conn.core_().reg_().scope_()).await {
-        Result::Ok(tcs) => tcs,
-        Result::Err(_) => return Result::Err(BindingError::Closed),
+    let Result::Ok(tcs) = Tcs_::new_(conn.core_().reg_().arena_()) else {
+        return Result::Err(BindingError::Closed);
     };
     let waiter = tcs.clone();
     let _abandon = TcsAbandonGuard_::new_(&waiter);

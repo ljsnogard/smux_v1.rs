@@ -683,9 +683,7 @@ pub(crate) use arena_::{ConnArena_, TcsOf_, new_arena_};
 #[cfg(test)]
 #[allow(unused_imports, reason = "C3 起由测试改用 new_test_arena_")]
 pub(crate) use arena_::new_test_arena_;
-#[cfg(test)]
-pub(crate) use scope_::new_test_scope_;
-pub(crate) use main_loop::{EstablishRole_, MainLoopErr_, MainLoopReply_, MainLoopRequest_, main_loop_async_};
+pub(crate) use main_loop::{EstablishRole_, MainLoopErr_, MainLoopReply_, MainLoopRequest_, TcsReply_, main_loop_async_};
 pub(crate) use tcs_::{TcsAbandonGuard_, Tcs_};
 pub(crate) use mux_connection::{ReadOutgoingErr_, ReserveErr_};
 pub(crate) use slot_::PushErr_;

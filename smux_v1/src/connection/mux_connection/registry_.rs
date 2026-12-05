@@ -146,17 +146,16 @@ use atomic_sync::{
 };
 use mm_ptr::Shared;
 use mpmc_chan::{MpmcBuf, MpmcChan, RecvAsync, SendError, TryRecvError, TrySendError};
-use sw_scope::Scope;
 
 use crate::{
     connection::{
-        Dock, MpmcChanCfg_, MuxError, TrConnAllocCfg,
+        ConnArena_, Dock, MpmcChanCfg_, MuxError, TrConnAllocCfg,
+        arena_::new_arena_,
         owner_::{
             AbortCode_, ChannelNotice, ChannelOwner_, LsnOwner_, TgOwner_,
             new_listener_owner_, new_owner_, new_telegraph_owner_,
         },
         pending_msg_::{PendingMsgApp_, PendingMsgMain_, new_pending_msg_},
-        scope_::new_conn_scope_,
         signal_::{ReadAttach_, WriteAttach_},
         slot_::PushErr_,
         sync_::{CancelToken_, LockCancelled_, acquire_read_, acquire_write_},
@@ -166,7 +165,7 @@ use crate::{
     handshake::opts::BasicOpts,
     metrics::ConnCloseReason,
     time::millis_of_,
-    x_deps::{abs_cancel, abs_sync::may_break::TrMayBreak, sw_scope},
+    x_deps::{abs_cancel, abs_sync::may_break::TrMayBreak},
 };
 
 /// 对端主动关闭。
@@ -1195,15 +1194,16 @@ where
     /// 正是这一点）。
     loops_: [CancelToken_<C::CoreAlloc>; 4],
 
-    /// 连接级临时对象域（`Tcs_` / 循环暂存）。
+    /// 连接级 bump arena（请求完成源 `Tcs_` 的载体）。
     ///
-    /// **放在锁外**：`Scope` 自己有一把域锁，不参与注册表的读写锁；`Tcs_` 的创建
-    /// 频率高于注册表写锁，放进来只会把两把锁串在一起。
-    scope_: Scope,
+    /// **放在锁外**：arena 是纯句柄（一个指针宽），自身没有锁；`Tcs_` 的创建频率
+    /// 高于注册表写锁，放进来只会把两把锁串在一起。每个连接一个 arena，完成源
+    /// `Arc` 的 `alloc` 字段各持一份克隆保活，因此**连接关闭不需要显式收尾**。
+    arena_: ConnArena_<C>,
 
-    /// 连接内部结构分配器的**锁外克隆**：临时缓冲（`Owned<[u8], _>` / `Vec::new_in`）
-    /// 与连接级 arena 的页来源都用它。取用不必等注册表锁——它与锁内的
-    /// `RegistryInner_.alloc_` 指向同一个分配器实例（`AllocatorClone` 语义）。
+    /// 连接内部结构分配器的**锁外克隆**：临时缓冲（`Owned<[u8], _>`）与 arena 的
+    /// 页来源都用它。取用不必等注册表锁——它与锁内的 `RegistryInner_.alloc_` 指向
+    /// 同一个分配器实例（`AllocatorClone` 语义）。
     alloc_: C::RegistryAlloc,
 }
 
@@ -1216,8 +1216,8 @@ where
             // 根对象只做一次引用计数：锁外状态与锁内的表都指向同一份。
             root_: self.root_.clone(),
             loops_: self.loops_.clone(),
-            // 域句柄按值克隆：只增加句柄计数，不复制域内的对象。
-            scope_: self.scope_.clone(),
+            // arena 句柄按值克隆：只增加第一页 Core 的引用计数，不复制页。
+            arena_: self.arena_.clone(),
             // 分配器句柄按值克隆：只加共享计数，不复制分配器状态。
             alloc_: self.alloc_.clone(),
             // 邮箱按值克隆：生产端共享同一条队列，消费端因此有**多个** drain 者。
@@ -1250,20 +1250,6 @@ where
         let mut session = self.root_.inner_.acquire_session();
         let guard = acquire_read_(&mut session, cancel).await?;
         Result::Ok(guard.table_alloc_.clone())
-    }
-
-    /// 取**每循环临时对象域**的池分配器（暂用 `RegistryAlloc`）。
-    ///
-    /// 每个循环用自己的域承载重复性临时对象；域实体仍从 crate 级 root 的实体池分配。
-    /// 这里只借出“页的来源”，不共享域锁。
-    #[allow(dead_code, reason = "R3 起由 mux/demux 的每轮临时对象接线")]
-    pub(crate) async fn loop_scope_alloc_<K: TrCancellationToken>(
-        &self,
-        cancel: K,
-    ) -> Result<C::RegistryAlloc, ReserveErr_> {
-        let mut session = self.root_.inner_.acquire_session();
-        let guard = acquire_read_(&mut session, cancel).await?;
-        Result::Ok(guard.alloc_.clone())
     }
 
     /// 扫描「发送环已排空、等待 main 组 `CLOSE(FIN)`」的子流。
@@ -1332,9 +1318,9 @@ where
         Result::Ok(out)
     }
 
-    /// 取**连接级临时对象域**的句柄（`Tcs_` 与循环暂存从这里分配）。
-    pub(crate) fn scope_(&self) -> &Scope {
-        &self.scope_
+    /// 取**连接级 bump arena** 的句柄（请求完成源 `Tcs_` 从这里分配）。
+    pub(crate) fn arena_(&self) -> &ConnArena_<C> {
+        &self.arena_
     }
 
     /// 取**连接内部结构分配器**的锁外克隆（临时缓冲 `Owned<[u8], _>` 用）。
@@ -1481,11 +1467,10 @@ where
         let table_alloc = cfg.local_table_alloc();
         let attach_alloc = cfg.attach_alloc();
         let core_alloc = cfg.core_alloc();
-        // 连接级临时对象域：池分配器取注入的结构分配器，对象因此仍落在调用方
-        // 选定的分配器上；域实体从 crate 级 RootScope 的实体池分配（root 自身用
-        // `Global` 分配且不随连接关闭）。
-        let scope_ = new_conn_scope_(alloc.clone())
-            .expect("crate 级 RootScope 应当可用");
+        // 连接级 bump arena：页来源取注入的结构分配器，因此完成源仍落在调用方
+        // 选定的分配器上。`new_arena_` 失败等同第一页分配失败（OOM），与注册表
+        // 其它 `expect` 的语义一致。
+        let arena_ = new_arena_::<C>(alloc.clone()).expect("连接级 arena 第一页应当可分配");
         let loops = [
             // 0：解复用（transport Rx → 各子流接收环）
             // 1：复用（各子流发送环 → transport Tx）
@@ -1545,7 +1530,7 @@ where
                 alloc,
             ),
             loops_: loops,
-            scope_,
+            arena_,
             alloc_,
         }
     }

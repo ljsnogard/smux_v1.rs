@@ -140,9 +140,8 @@ where
         }
         // 2. 有已到达的入向请求就当场取走。**经请求队列交给 main**：身份表槽由
         //    `main_loop` 独占写（I3），入向请求的取出会推进 `Pending → HandedOut`。
-        let tcs = match Tcs_::new_(conn.core_().reg_().scope_()).await {
-            Result::Ok(tcs) => tcs,
-            Result::Err(_) => return Result::Err(ListenerError::Cancelled),
+        let Result::Ok(tcs) = Tcs_::new_(conn.core_().reg_().arena_()) else {
+            return Result::Err(ListenerError::Cancelled);
         };
         let waiter = tcs.clone();
         // 调用方取消 / 丢弃 future 时放弃结果；main 会在 `set_` 之前检查并回滚。

@@ -48,6 +48,9 @@
 //! 页大小时，sw-scope 会按该布局单独开一个足够大的强池，不会越界。
 //! root 的实体池页大小取 64 KiB，供多条连接的域实体共享池块。
 
+// C3 起本模块已无人使用；C4 将整个删除，暂以模块级 allow 保持中间提交无警告。
+#![allow(dead_code, reason = "C4 删除本模块")]
+
 extern crate alloc;
 
 use core::{

@@ -266,10 +266,10 @@ mod tests_ {
     #[test]
     fn control_state_is_fifo_and_closes_() {
         let cfg = SingleConnAllocCfg::default();
-        let scope = crate::connection::new_test_scope_();
+        let arena = crate::connection::new_test_arena_::<SingleConnAllocCfg>();
         let ctl = ControlState_::<SingleConnAllocCfg>::new_(cfg);
         for dock in [1u32, 2u32] {
-            let reply = futures::executor::block_on(Tcs_::new_(&scope)).expect("测试域可用");
+            let reply = Tcs_::new_(&arena).expect("测试 arena 可用");
             assert!(
                 futures::executor::block_on(ctl.submit_async_(
                     MainLoopRequest_::Bind {
@@ -293,7 +293,7 @@ mod tests_ {
         assert!(ctl.try_pop_request_().is_none());
 
         ctl.close_requests_();
-        let reply = futures::executor::block_on(Tcs_::new_(&scope)).expect("测试域可用");
+        let reply = Tcs_::new_(&arena).expect("测试 arena 可用");
         let err = futures::executor::block_on(ctl.submit_async_(
             MainLoopRequest_::Bind {
                 local_dock: Dock::new(3u32),
