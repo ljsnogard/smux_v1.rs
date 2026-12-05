@@ -238,6 +238,39 @@ mod tests_ {
         }
     }
 
+    /// 测试多线程并发在**同一个 arena** 上分配 / 释放。
+    /// - 手段：建一个 arena，clone 出 4 份句柄分别 move 进 4 个线程；每个线程分配
+    ///   1000 个 `Arc<u64>` 并立即释放，最后 join 全部线程。
+    /// - 判断：全部线程正常结束且每次分配的值正确；进程不 panic（页锁与引用计数在
+    ///   并发下正确）。
+    ///
+    /// Test goal: one arena serves concurrent allocate/free from several threads.
+    /// - Method: build one arena and clone four handles into four threads; each thread
+    ///   allocates 1000 `Arc<u64>` values and drops them, then join every thread.
+    /// - Assertion: every thread finishes normally with the right values and the process
+    ///   does not panic (page locks and refcounts are correct under concurrency).
+    #[test]
+    fn arena_serves_concurrent_threads_() {
+        let arena: ConnArena_<SingleConnAllocCfg> =
+            new_test_arena_::<SingleConnAllocCfg>();
+        let handles: std::vec::Vec<_> = (0u64..4u64)
+            .map(|thread_index| {
+                let arena = arena.clone();
+                thread::spawn(move || {
+                    for index in 0u64..1_000u64 {
+                        let value = thread_index * 1_000u64 + index;
+                        let cell =
+                            Arc::try_new_in(value, arena.clone()).expect("arena 分配应当成功");
+                        assert_eq!(*cell, value);
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("工作线程不应 panic");
+        }
+    }
+
     /// 测试多次分配 / 释放后 arena 仍可继续服务（`SegregatedFit` 复用已释放块）。
     /// - 手段：在同一个 arena 上循环分配并立刻释放 10000 个 `Arc<u64>`，随后再分配
     ///   一个并读回。

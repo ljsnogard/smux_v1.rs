@@ -496,32 +496,41 @@ where
     let bind_injected = Usage_::since_(injected_usage_(), i0);
     report_("绑定 + 监听", bind_global, bind_injected);
     // 身份节点（`Shared<DockBinding_>`）与请求通道的等待节点都走**注入**分配器；
-    // 完成源（`Tcs_`）自 `feat/sw-scope` 起改走连接级 `sw_scope::Scope`，它在域内
-    // **按池**向注入分配器要内存，不再每请求一次。因此注入侧的线性增长项少了一项，
-    // 全局侧只钉一个量级上限。
+    // 完成源（`Tcs_`）自 issue #1（方案 A″）起放在**每连接一个**的连接级 bump
+    // arena 里，由 `Arc::try_new_in` 同步分配（`ArcInner` 控制块与数据同块）；4 个
+    // 循环的固定暂存（main 的整帧 / message、mux 的搬出、demux 的载荷）同样改为
+    // 注入分配器上的同步 `Owned<[u8], _>`。因此注入侧的线性增长项仍只有「身份 +
+    // 请求等待节点 + retired 临时列表」，另加 4 次固定暂存；全局侧只钉一个量级上限。
     //
-    // # 基线为什么是 4 / 40（旧注释写的是 1 / 11，再上一版是 11 / 33）
+    // # 基线为什么是 0 / 44（旧注释写的是 4 / 40，更早是 11 / 33、1 / 11）
     //
     // 请求队列从内联队列换成 `mpmc_chan`（`fd3aa1c`）之后，每次请求的 park / 唤醒
     // 会在 4 KiB 等待 chunk 里登记节点，注入分配数随之上升；旧基线（11 次）是内联
-    // 队列时代的数字。`Tcs_` 迁入 Scope 后，完成源从「每请求一次 `Shared::new_in`」
-    // 变成「Scope 强池按块分配」，注入次数从 52 降到 33。
+    // 队列时代的数字。R4：`reap_retired_` 的临时列表改用连接的结构分配器（不再走
+    // 全局 `Vec`），9 个 dock 的绑定 + 监听阶段全局分配从 11 降到 4、注入升到 40
+    // （同一批分配换了归属，字节数基本不变）。
     //
-    // R4：`reap_retired_` 的临时列表改用连接的结构分配器（不再走全局 `Vec`），
-    // 9 个 dock 的绑定 + 监听阶段全局分配从 11 降到 4、注入从 33 升到 40（同一批
-    // 分配换了归属，字节数基本不变）。全局侧因此收紧到 8；注入侧按 40 钉住。
+    // issue #1（删 sw-scope）之后的实测（tokio 装配，本机 2026-12-06）：
+    // - **全局侧 0 次**：连接级域的池页与 root 实体不再存在；上限保留 8 作护栏。
+    // - 注入侧 **44 次 / 96 720 B**：9 个 dock 的「身份节点 + 请求通道等待节点 +
+    //   retired 临时列表」（40 次）+ **4 次循环固定暂存**（main 的
+    //   `max_packet_size` 整帧缓冲与 `framed_message_len` message 缓冲、mux 的
+    //   `K_MAX_DATA_CHUNK` 搬出缓冲、demux 的 `max_packet_size` 载荷缓冲）。
+    // - 连接级 arena 的首页在建连阶段分配（不是本阶段）：P8K `SegregatedFit` 首页
+    //   backing **11 400 B** / 连接（含 3 208 B 页索引区），两连接合计 22 800 B；
+    //   建连注入 32 次 / 90 240 B、全局 27 次 / 53 016 B（旧基线 30 次 / 66 416 B、
+    //   35 次 / 315 552 B）。
     assert!(
         bind_global.allocs_ <= 8usize,
         "绑定 + 监听阶段发生了 {} 次全局分配（9 个 dock）——listener 通知或 retired 列表可能又回到了堆上",
         bind_global.allocs_
     );
     assert_eq!(
-        bind_injected.allocs_, 40usize,
-        "9 个 dock（1 binding + 8 listener）实测 40 次注入分配（身份节点 + 请求通道\
-         等待节点 + Scope 池块 + retired 临时列表），实际 {}",
+        bind_injected.allocs_, 44usize,
+        "9 个 dock（1 binding + 8 listener）实测 44 次注入分配（身份节点 + 请求通道\
+         等待节点 + retired 临时列表 + 4 个循环固定暂存），实际 {}",
         bind_injected.allocs_
     );
-
     // -- 阶段 3：建 K_CHANNELS 条子流（不含数据）；逐条打印注入分配的增量。
     // 脚手架容器在**武装之前**分配（同「绑定 + 监听」阶段：它们走全局分配器）。
     let mut txs_a: Vec<CountingTx<RT>> = Vec::with_capacity(K_CHANNELS);
@@ -657,8 +666,9 @@ where
     );
     // 全局分配：**#1（栈上帧头 + 两段入环）之后，每帧不再有那个 `Vec`**。剩下的是
     // 事件通道的固有成本（`flume` 消息与 park 登记，见 audit §F.5 的逐段归因）。
-    // 这里钉一个**回归上限**：实测 1 504（8 子流 × 4 轮 × 双向 = 64 帧），#1 之前是
-    // 1 608。数字本身打印出来，上限只用来让「每帧又冒出一次分配」立刻失败。
+    // 这里钉一个**回归上限**：历史实测 1 504（8 子流 × 4 轮 × 双向 = 64 帧），R17
+    // 删除事件通道后实测为 **0**；上限保留用来让「每帧又冒出一次分配」立刻失败
+    // （数字本身打印出来）。
     const K_TRANSFER_GLOBAL_CEILING: usize = 1_600usize;
     assert!(
         transfer_global.allocs_ <= K_TRANSFER_GLOBAL_CEILING,

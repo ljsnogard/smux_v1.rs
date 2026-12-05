@@ -520,4 +520,33 @@ mod tests_ {
             Poll::Ready(Option::Some(21u32))
         ));
     }
+
+    /// 测试跨线程完成：一个线程 `set_`，另一个线程的等待 future 被唤醒并取到值。
+    /// - 手段：主线程在 `futures::executor::block_on` 里 poll 完成源（先是
+    ///   `Pending`），工作线程让出一次后 `set_(99)` 并通过 channel 回报结果。
+    /// - 判断：主线程最终取到 `Some(99)`；`set_` 返回 `true`；无死锁、无超时。
+    ///
+    /// Test goal: a `set_` on another thread wakes the waiter and delivers the value.
+    /// - Method: the main thread polls the source inside `futures::executor::block_on`
+    ///   (initially `Pending`) while a worker thread yields once, then calls `set_(99)`
+    ///   and reports the `set_` result through a std channel.
+    /// - Assertion: the main thread receives `Some(99)`; `set_` returns true; no
+    ///   deadlock and no timeout.
+    #[test]
+    fn tcs_cross_thread_set_wakes_waiter_() {
+        let arena = new_test_arena_::<TestCfg_>();
+        let tcs = new_tcs_::<u64>(&arena);
+        let setter = tcs.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<bool>();
+        let handle = std::thread::spawn(move || {
+            std::thread::yield_now();
+            let accepted = setter.set_(99u64);
+            let _ = done_tx.send(accepted);
+        });
+
+        let value = futures::executor::block_on(core::future::poll_fn(|cx| tcs.poll_wait_(cx)));
+        assert_eq!(value, Option::Some(99u64));
+        assert!(done_rx.recv().expect("setter 线程应当回报结果"));
+        handle.join().expect("setter 线程不应 panic");
+    }
 }
