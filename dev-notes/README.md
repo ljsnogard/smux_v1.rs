@@ -15,7 +15,11 @@
 
 （新增 issue 时在此登记；关闭的保留编号并标注状态）
 
-- 暂无。
+- [#1 用 `bumplist_alloc` 取代 `sw-scope`：把连接内临时分配改为同步 arena，删除异步
+  put/emplace 接口](https://github.com/ljsnogard/smux_v1.rs/issues/1) —— **提案（待批准）**；
+  方案 A/C/B 与 Q1–Q8 见 issue；分支 `feat/bumplist_alloc`（基线 `refactor/buff` @
+  `597be04`）。批准前不改代码。
+- 关联：`ljsnogard/bumplist_alloc.rs#1`（`BumpListAllocRef` 的 `AllocatorClone` 实现不健全）。
 
 ---
 
