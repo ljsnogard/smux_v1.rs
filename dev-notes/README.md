@@ -28,6 +28,15 @@
     [`arena-20261206-0540.md`](arena-20261206-0540.md)。
   - 遗留：`bumplist_alloc` 开发期仍走 workspace `[patch]` → `../bumplist_alloc.rs`；
     推送到 gitee 镜像后改 git + `rev` 并删除 patch（另开小提交）。
+- [#2 no_std 支持评估：库核心已可通过 `#![no_std]` 编译，需 std feature 与运行时后端
+  feature 分层](https://github.com/ljsnogard/smux_v1.rs/issues/2) —— **提案（待拍板）**。
+  - 已完成的最小项：`63ac2ee` 把 `arena_` / `tcs_` 的 `std::sync::Arc` 改为
+    `alloc::sync::Arc`；生产代码已无直接 `std::` 引用（仅 `test-loop-probe` 的
+    `loop_probe_` 用 `std::thread_local!`，属测试专用 feature）。
+  - 探测：临时 `#![no_std]` 后 `cargo check -p smux_v1 --no-default-features` 通过；
+    完整 no_std 目标仍受 `abs_art-facade` 默认 `rt-compio`（compio 为 std）与
+    bridge「至少一个 backend」限制。方案（B：`std` feature + facade 可选；C：上游
+    `rt-none`/no_std 后端）与 Q1–Q5 见 issue。
 - 关联：`ljsnogard/bumplist_alloc.rs#1`（`BumpListAllocRef` 的 `AllocatorClone` 实现不健全；
   本方案只依赖 `BumpListAlloc` 自身的 `AllocatorClone`，该 issue 已定 A2 + D 保留）。
 
