@@ -58,11 +58,6 @@
 //! `RemoteDock` 都读不出来。按字节索要（`Demand::exactly(1)`）后 `min_len == 1`，
 //! 恒不超过任何合法容量，这条失败路径**从构造上不再存在**。
 
-use abs_buff::{
-    TrBuffRead,
-    error::{ReadErrTag, TrTaggedError},
-};
-use abs_cancel::TrCancellationToken;
 
 use crate::{
     connection::{
@@ -75,8 +70,6 @@ use crate::{
     flow_ctrl::{Credit, RecvTotal},
     handshake::opts::NegotiationValType as FieldValType,
     protocol_::FrameKind,
-    wire_io_::{CursorError, ReadCursor},
-    x_deps::{abs_buff, abs_cancel},
 };
 
 /// 内置字节数组的容量：一个自描述头字节 + 一个最宽的值（`BeU64` 的 8 字节）。
@@ -632,105 +625,16 @@ impl FrameHeaderParser {
     }
 }
 
-/// 从读半边解析出一个帧头（逐字节喂入状态机）。
-///
-/// 与旧入口 [`read_header_async_`](super::frame_::read_header_async_) 的区别只在
-/// **索取粒度**：本函数内部**每次只索要 1 个字节**（`Demand::exactly(1)`），
-/// 因此 `min_len == 1` 恒不超过任何合法环容量——旧入口「按字段索要 `width` 字节」
-/// 在环容量小于 `width` 时会拿到终态的 `Unsatisfiable` 而使整条连接失败
-/// （见模块文档 §「为什么不能按字段索要字节」）。
-///
-/// 语义与旧入口一致：读到 `PayloadLen` 字段为止，随后由调用方按
-/// [`FrameHeader::payload_len`] 读取载荷；任一步失败即整帧失败（不保留部分状态，
-/// 因为连接随后即终止）。
-///
-/// # Errors
-///
-/// - 未知 / 保留的 `kind` 或字段标识、非法宽度 → [`MuxError::UnsupportedField`]；
-/// - 缺少必需字段、字段重复、字段与 `Kind` 的组合不符 → [`MuxError::MalformedFrame`]；
-/// - dock 取保留值 → [`MuxError::ReservedDock`]；
-/// - 底层读失败 → [`MuxError::Transport`]`{ write: false }`；
-/// - 读满一帧头之前对端关闭 → [`MuxError::PeerClosed`]；
-/// - 令牌被触发 → [`MuxError::Cancelled`]。
-pub(crate) async fn read_header_async_<R, K>(
-    rx: &mut R,
-    cancel: K,
-) -> Result<(FrameHeader, usize), MuxError>
-where
-    R: TrBuffRead<u8>,
-    K: TrCancellationToken,
-{
-    let mut parser = FrameHeaderParser::new();
-    let mut cursor = ReadCursor::new_(rx);
+mod entry_;
 
-    loop {
-        // 每次只要 1 个字节：任何合法容量（`buffex` 的下限是 1）都满足这个下限，
-        // 因此不会出现上限低于下限的 `Unsatisfiable`。
-        let byte = match cursor.read_byte_async_(cancel.child_token()).await {
-            Result::Ok(byte) => byte,
-            Result::Err(err) => return Result::Err(map_read_cursor_err_(err)),
-        };
-
-        match parser.consume_byte_(byte) {
-            Consume_::Pending => continue,
-            // 第二个分量是**帧头长度**（逐字节状态机自己数的已消费字节数）：
-            // 调用方把它与 `payload_len` 相加，就得到该帧的**线上总字节数**。
-            Consume_::Done(header) => return Result::Ok((header, parser.consumed_len_())),
-            Consume_::Failed(err) => return Result::Err(err),
-        }
-    }
-}
-
-/// 把读游标错误映射为连接错误。
-///
-/// 与 [`super::frame_::read_header_async_`] 的映射基本同一套，两处按标签细化：
-///
-/// - [`ReadErrTag::Cancelled`] → [`MuxError::Cancelled`]（而不是笼统的读方向传输错误）；
-/// - [`ReadErrTag::Closing`] → [`MuxError::PeerClosed`]：底层用这个标签表示「不会再有
-///   数据了」。切片读源在耗尽时报的就是它，环读端在写端已关闭且环已排空时报的也是它。
-///
-/// 于是「对端关闭」无论经 [`CursorError::PeerClosed`] 还是经 `Closing` 标签抵达，
-/// 都收敛成同一个 [`MuxError::PeerClosed`]。
-fn map_read_cursor_err_<E>(err: CursorError<E, ()>) -> MuxError
-where
-    E: TrTaggedError<ReadErrTag>,
-{
-    match err {
-        CursorError::Read(err) => match err.err_tag() {
-            ReadErrTag::Cancelled => MuxError::Cancelled,
-            ReadErrTag::Closing => MuxError::PeerClosed,
-            _ => MuxError::Transport { write: false },
-        },
-        CursorError::Write(()) => MuxError::Transport { write: true },
-        CursorError::PeerClosed => MuxError::PeerClosed,
-    }
-}
-
-/// 同步解析一段完整的帧头字节。
-///
-/// 返回 `(FrameHeader, 帧头字节数)`；载荷从返回的偏移开始。供 `main_loop` 从公共
-/// 报文子流读到整帧字节后使用：不分配、不 `async`，只跑一次已成熟的逐字节状态机。
-///
-/// # Errors
-///
-/// 与 [`FrameHeaderParser::consume_byte_`] 相同；字节不足以构成完整帧头时返回
-/// [`MuxError::MalformedFrame`]。
-pub(crate) fn decode_header_sync_(bytes: &[u8]) -> Result<(FrameHeader, usize), MuxError> {
-    let mut parser = FrameHeaderParser::new();
-    for (idx, &byte) in bytes.iter().enumerate() {
-        match parser.consume_byte_(byte) {
-            Consume_::Pending => {}
-            Consume_::Done(header) => return Result::Ok((header, idx + 1usize)),
-            Consume_::Failed(err) => return Result::Err(err),
-        }
-    }
-    Result::Err(MuxError::MalformedFrame)
-}
+pub(crate) use entry_::{decode_header_sync_, read_header_async_};
 
 #[cfg(test)]
 mod tests_ {
     use alloc::{vec, vec::Vec};
     use abs_buff::SliceBuffRead;
+
+    use crate::x_deps::{abs_buff, abs_cancel};
 
     use super::*;
     use crate::connection::frame_::encode_header_into_;
