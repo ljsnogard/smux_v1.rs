@@ -2092,28 +2092,11 @@ mod tests_ {
     /// proving the exactly-once gate is intact.
     #[test]
     fn step_releases_done_channel_() {
-        let (conn, shared) = MuxConnection::<TestMuxConfig_>::new_test_bundle_(
-            HandshakeOpts {
-                basic_opts: BasicOpts::default(),
-            },
-            TestMuxConfig_,
-        );
-        let ctl = conn.core_().control_().clone();
-        let (mut tx_w, _tx_r) =
-            new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
-                .expect("建公共 TX 环");
-        let (_rx_w, mut rx_r) =
-            new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
-                .expect("建公共 RX 环");
-        let mut scratch = [0u8; 256usize];
-        let mut msg_buf = [0u8; 520usize];
-        let mut public_read = MainPublicRead_::new_();
-        let mut tick = MainTickStateOf_::<TestMuxConfig_>::new_();
-        let cancel = NonCancellableToken::new();
+        let mut h = StepHarness_::new_();
         let local = Dock::new(7u32);
         let remote = Dock::new(9u32);
 
-        let (owner, _msg) = block_on_ready_(shared.reg_().reserve_channel_(
+        let (owner, _msg) = block_on_ready_(h.shared.reg_().reserve_channel_(
             local,
             remote,
             0u64,
@@ -2126,21 +2109,11 @@ mod tests_ {
         owner.set_local_fin_sent_();
         owner.set_app_rx_closed_();
         owner.set_local_reset_flushed_();
-        ctl.raise_main_hint_(HINT_MAIN_RELEASE);
-        assert!(block_on_ready_(main_step_::<TestMuxConfig_, _>(
-            &shared,
-            &ctl,
-            &mut tx_w,
-            &mut rx_r,
-            &mut scratch,
-            &mut msg_buf,
-            &mut public_read,
-            &mut tick,
-            &cancel,
-        )));
+        h.ctl.raise_main_hint_(HINT_MAIN_RELEASE);
+        assert!(h.step_());
         assert!(owner.is_released_(), "main 应当释放已完成收尾的身份");
         assert!(
-            block_on_ready_(shared.reg_().is_wait_close_(
+            block_on_ready_(h.shared.reg_().is_wait_close_(
                 local,
                 remote,
                 0u64,
@@ -2153,6 +2126,68 @@ mod tests_ {
             !owner.claim_release_(),
             "释放闸门只允许认领一次，重复扫描不得再次成功"
         );
+    }
+
+    /// 主循环测试的固定装配：无循环连接、两条公共环、各缓冲与 tick 状态。
+    ///
+    /// `main_step_` 的用例都要搭同一套脚手架；集中在这里，用例只关心状态位与
+    /// 断言。`_conn` 只为保活核心：`MuxCore::drop` 会触发循环收尾，测试期间不能
+    /// 提前发生。
+    struct StepHarness_ {
+        _conn: MuxConnection<TestMuxConfig_>,
+        shared: MuxShared_<TestMuxConfig_>,
+        ctl: ControlState_<conn::SingleConnAllocCfg>,
+        tx_w: BufferedTx,
+        rx_r: BufferedRx,
+        scratch: [u8; 256usize],
+        msg_buf: [u8; 520usize],
+        public_read: MainPublicRead_,
+        tick: MainTickStateOf_<TestMuxConfig_>,
+    }
+
+    impl StepHarness_ {
+        fn new_() -> Self {
+            let (conn, shared) = MuxConnection::<TestMuxConfig_>::new_test_bundle_(
+                HandshakeOpts {
+                    basic_opts: BasicOpts::default(),
+                },
+                TestMuxConfig_,
+            );
+            let ctl = conn.core_().control_().clone();
+            let (tx_w, _tx_r) =
+                new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
+                    .expect("建公共 TX 环");
+            let (_rx_w, rx_r) =
+                new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
+                    .expect("建公共 RX 环");
+            StepHarness_ {
+                _conn: conn,
+                shared,
+                ctl,
+                tx_w,
+                rx_r,
+                scratch: [0u8; 256usize],
+                msg_buf: [0u8; 520usize],
+                public_read: MainPublicRead_::new_(),
+                tick: MainTickStateOf_::<TestMuxConfig_>::new_(),
+            }
+        }
+
+        /// 跑一轮 `main_step_`，返回它是否推进了状态。
+        fn step_(&mut self) -> bool {
+            let cancel = NonCancellableToken::new();
+            block_on_ready_(main_step_::<TestMuxConfig_, _>(
+                &self.shared,
+                &self.ctl,
+                &mut self.tx_w,
+                &mut self.rx_r,
+                &mut self.scratch,
+                &mut self.msg_buf,
+                &mut self.public_read,
+                &mut self.tick,
+                &cancel,
+            ))
+        }
     }
 
     /// 测试「应用关读但 RESET 还没上线」的子流不会被 main 提前释放。
@@ -2171,28 +2206,11 @@ mod tests_ {
     /// pending `CLOSE(RESET)` cannot be dropped.
     #[test]
     fn step_waits_for_reset_before_release_() {
-        let (conn, shared) = MuxConnection::<TestMuxConfig_>::new_test_bundle_(
-            HandshakeOpts {
-                basic_opts: BasicOpts::default(),
-            },
-            TestMuxConfig_,
-        );
-        let ctl = conn.core_().control_().clone();
-        let (mut tx_w, _tx_r) =
-            new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
-                .expect("建公共 TX 环");
-        let (_rx_w, mut rx_r) =
-            new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
-                .expect("建公共 RX 环");
-        let mut scratch = [0u8; 256usize];
-        let mut msg_buf = [0u8; 520usize];
-        let mut public_read = MainPublicRead_::new_();
-        let mut tick = MainTickStateOf_::<TestMuxConfig_>::new_();
-        let cancel = NonCancellableToken::new();
+        let mut h = StepHarness_::new_();
         let local = Dock::new(11u32);
         let remote = Dock::new(13u32);
 
-        let (owner, _msg) = block_on_ready_(shared.reg_().reserve_channel_(
+        let (owner, _msg) = block_on_ready_(h.shared.reg_().reserve_channel_(
             local,
             remote,
             0u64,
@@ -2203,24 +2221,14 @@ mod tests_ {
         owner.set_local_fin_sent_();
         owner.set_app_rx_closed_();
 
-        ctl.raise_main_hint_(HINT_MAIN_RELEASE);
-        assert!(block_on_ready_(main_step_::<TestMuxConfig_, _>(
-            &shared,
-            &ctl,
-            &mut tx_w,
-            &mut rx_r,
-            &mut scratch,
-            &mut msg_buf,
-            &mut public_read,
-            &mut tick,
-            &cancel,
-        )));
+        h.ctl.raise_main_hint_(HINT_MAIN_RELEASE);
+        assert!(h.step_());
         assert!(
             !owner.is_released_(),
             "RESET 尚未上线时不得释放身份（否则 RESET 会丢）"
         );
         assert!(
-            !block_on_ready_(shared.reg_().is_wait_close_(
+            !block_on_ready_(h.shared.reg_().is_wait_close_(
                 local,
                 remote,
                 0u64,
@@ -2232,18 +2240,8 @@ mod tests_ {
 
         // RESET 上线之后，下一次提示才允许释放。
         owner.set_local_reset_flushed_();
-        ctl.raise_main_hint_(HINT_MAIN_RELEASE);
-        assert!(block_on_ready_(main_step_::<TestMuxConfig_, _>(
-            &shared,
-            &ctl,
-            &mut tx_w,
-            &mut rx_r,
-            &mut scratch,
-            &mut msg_buf,
-            &mut public_read,
-            &mut tick,
-            &cancel,
-        )));
+        h.ctl.raise_main_hint_(HINT_MAIN_RELEASE);
+        assert!(h.step_());
         assert!(owner.is_released_(), "RESET 上线后应当释放身份");
     }
 }
