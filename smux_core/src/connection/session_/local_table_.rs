@@ -9,7 +9,7 @@ use buffex::ring::ConsumerError;
 use crate::{
     connection::{
         Dock, TrConnAllocCfg, TrConnCfg,
-        owner_::{ChannelOwner_, TgOwner_},
+        owner_::{ChannelOwner_, TelegraphOwner_},
         ring_::{BufferedRx, BufferedTx},
         signal_::{HINT_W_PEER_CLOSED, ReadAttach_, WriteAttach_},
         telegraph::TgRecvCtx_,
@@ -85,7 +85,7 @@ where
     C: TrConnAllocCfg + 'static,
 {
     /// 该端点的身份节点句柄（含发送长度队列）。
-    pub(super) owner_: TgOwner_<C::ChanOwnerAlloc>,
+    pub(super) owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
 
     /// 会话侧发送环读端（应用写、本循环读）。
     pub(super) reader_: BufferedRx,

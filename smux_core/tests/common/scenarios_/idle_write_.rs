@@ -16,7 +16,7 @@
 //! 丢唤醒的表现是**挂死**而不是断言失败。本场景在读之前让出有限轮执行权，超限即 panic：
 //! 于是回归时看到的是一条可读的 panic，而不是 CI 挂到超时。
 //!
-//! [`ChannelTx::notify_tx_ready_`]: smux_v1::connection::ChannelTx
+//! [`ChannelTx::notify_tx_ready_`]: smux_core::connection::ChannelTx
 
 use crate::common::AcceptAsyncClosureExt;
 use abs_smux::conn::{TrChannelListener, TrConnection, TrDockBinding};
@@ -28,7 +28,7 @@ use futures::{
     future::{Either, select},
     join,
 };
-use smux_v1::connection::Dock;
+use smux_core::connection::Dock;
 
 use crate::common::{
     K_CHANNEL_CAPACITY, SmokeMuxConfig, TrSmokeRt, TrSmokeScope, connect_pair_, expect_eof_,

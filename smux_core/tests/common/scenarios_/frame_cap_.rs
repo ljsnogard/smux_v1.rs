@@ -28,7 +28,7 @@ use futures::{
     future::{Either, select},
     join,
 };
-use smux_v1::connection::Dock;
+use smux_core::connection::Dock;
 
 use crate::common::{
     SmokeMuxConfig, TrSmokeRt, TrSmokeScope, connect_pair_, expect_eof_, read_channel_exact_,

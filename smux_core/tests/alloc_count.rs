@@ -15,7 +15,7 @@
 //! **所有线程**的分配。因此：
 //!
 //! - 本文件只放一条用例（`tokio` 一个运行时）。若照惯例用
-//!   [`multi_art_test_!`](smux_v1::multi_art_test_) 生成两个变体，它们会在同一
+//!   [`multi_art_test_!`](smux_core::multi_art_test_) 生成两个变体，它们会在同一
 //!   个二进制里**并行**执行，把彼此的计数搅在一起；
 //! - 计数只在**武装期间**累加（[`arm_`] / [`disarm_`]），因此打印、断言与测试框架
 //!   自身的分配不会混进被测区间。
@@ -71,7 +71,7 @@ use buffex::x_deps::abs_buff::{
 };
 use futures::join;
 use mm_ptr::Owned;
-use smux_v1::{
+use smux_core::{
     connection::{
         BufferedRx, BufferedTx, ChannelListener, ChannelRx, ChannelTx, Dock,
         MuxConnection, TrConnCfg,
@@ -180,10 +180,10 @@ unsafe impl AllocatorClone for CountingAlloc {}
 
 /// `CountingAlloc` 的连接分配器配置：所有用途都用注入分配器。
 ///
-/// 直接复用内建的 [`SingleConnAllocCfg`](smux_v1::connection::SingleConnAllocCfg)：
+/// 直接复用内建的 [`SingleConnAllocCfg`](smux_core::connection::SingleConnAllocCfg)：
 /// 它的每一项关联类型都回落到同一个分配器参数，因此「所有用途共用一个注入分配器」
 /// 这条语义不必在这里手写一遍。
-type CountingAllocCfg = smux_v1::connection::SingleConnAllocCfg<CountingAlloc>;
+type CountingAllocCfg = smux_core::connection::SingleConnAllocCfg<CountingAlloc>;
 
 /// 子流环存储的类型（与冒烟配置同构，只换分配器）。
 ///
@@ -740,7 +740,7 @@ fn measure_pair_from_alloc_() -> (Usage_, Usage_) {
 ///   场景随实现一起删除；建流阶段的全局分配另有一个宽松上限兜底（它的实际构成是事件
 ///   通道，见 `run_baseline_` 的打印）。
 ///
-/// [`MuxChanBuffAlloc`]: smux_v1::connection::MuxChanBuffAlloc
+/// [`MuxChanBuffAlloc`]: smux_core::connection::MuxChanBuffAlloc
 #[tokio::test]
 async fn alloc_count_baseline_tokio_() {
     // 先直测缓冲本身：注入 +2（两块内存），全局 +0（分配器内联，没有擦除分配）。

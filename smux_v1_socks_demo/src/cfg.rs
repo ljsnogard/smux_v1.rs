@@ -24,7 +24,7 @@ use abs_buff::{
     buffer::{TrConsumerState, TrProducerState},
 };
 use abs_smux::conf::TrMuxConfig;
-use smux_v1::{
+use smux_core::{
     connection::{Dock, SingleConnAllocCfg, TrConnCfg},
     flow_ctrl::DefaultPolicy,
     x_deps::{abs_art, abs_buff, abs_smux},

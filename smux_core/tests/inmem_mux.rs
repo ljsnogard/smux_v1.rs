@@ -76,7 +76,7 @@ use buffex::x_deps::{
     anylr::SomeOf,
 };
 use buffex::x_deps::abs_buff::buffer::{TrConsumerState, TrProducerState};
-use smux_v1::{
+use smux_core::{
     connection::{Dock, MuxConnection},
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},

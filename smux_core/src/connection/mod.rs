@@ -670,7 +670,7 @@ pub(crate) type ConnChanOwnerAlloc_<C> =
     <ConnAllocCfg_<C> as TrMuxAllocConfig>::ChanOwnerAlloc;
 
 /// 连接核心 / 共享量 / 取消令牌的分配器投影。
-pub(crate) type ConnCoreAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::CoreAlloc;
+pub(crate) type ConnCoreAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::ConnCoreAlloc;
 
 /// 公共报文子流（`PublicChannel_` 与两条 ring）的分配器投影。
 pub(crate) type ConnPublicAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::PublicAlloc;

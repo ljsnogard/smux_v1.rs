@@ -136,8 +136,8 @@
 //! 其余回调留空实现即可）：
 //!
 //! ```
-//! use smux_v1::connection::{Dock, FrameKind, MuxError};
-//! use smux_v1::metrics::{
+//! use smux_core::connection::{Dock, FrameKind, MuxError};
+//! use smux_core::metrics::{
 //!     ChannelCloseReason, ConnCloseReason, FrameDir, TrMetricsSink,
 //! };
 //! use core::sync::atomic::{AtomicU64, Ordering};

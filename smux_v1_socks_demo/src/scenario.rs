@@ -27,8 +27,8 @@ use abs_buff::{
     buffer::{TrSegmRef, TrSegmView},
 };
 use futures::future::join_all;
-use smux_v1::x_deps::abs_buff;
-use smux_v1::{
+use smux_core::x_deps::abs_buff;
+use smux_core::{
     connection::{ChannelRx, ChannelTx, Dock, DockBinding, MuxConnection, Receiver, Sender},
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},
@@ -777,7 +777,7 @@ fn verify_ack_(
 
 /// 对一段字节算 CRC-32（与 [`digest_of`] 同一多项式，因此两者可直接比对）。
 fn digest_bytes_(bytes: &[u8]) -> u32 {
-    let crc = smux_v1::x_deps::crc::Crc::<u32>::new(&smux_v1::x_deps::crc::CRC_32_ISO_HDLC);
+    let crc = smux_core::x_deps::crc::Crc::<u32>::new(&smux_core::x_deps::crc::CRC_32_ISO_HDLC);
     let mut digest = crc.digest();
     digest.update(bytes);
     digest.finalize()
@@ -933,7 +933,7 @@ where
         .into());
     }
 
-    let crc = smux_v1::x_deps::crc::Crc::<u32>::new(&smux_v1::x_deps::crc::CRC_32_ISO_HDLC);
+    let crc = smux_core::x_deps::crc::Crc::<u32>::new(&smux_core::x_deps::crc::CRC_32_ISO_HDLC);
     let mut digest = crc.digest();
     let mut src = PayloadSrc::new(params.seed, idx, side, expect_len);
     let mut got_buf = vec![0u8; params.chunk];

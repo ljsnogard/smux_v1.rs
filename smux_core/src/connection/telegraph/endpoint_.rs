@@ -60,7 +60,7 @@ use crate::{
     connection::{
         BindingError, Dock, DockBinding, MainLoopReply_, MainLoopRequest_, MuxConnection, MuxError,
         TcsAbandonGuard_, Tcs_, TrConnCfg,
-        owner_::TgOwner_,
+        owner_::TelegraphOwner_,
         ring_::{BufferedRx, BufferedTx, RingBuildErr, new_buffered_channel},
         session_::race_cancel_,
     },
@@ -194,7 +194,7 @@ where
     pub(crate) fn new_(
         conn: MuxConnection<C>,
         local_dock: Dock,
-        rec: TgOwner_<crate::connection::ConnChanOwnerAlloc_<C>>,
+        rec: TelegraphOwner_<crate::connection::ConnChanOwnerAlloc_<C>>,
         tx_w: BufferedTx,
         rx_r: BufferedRx,
     ) -> Self {

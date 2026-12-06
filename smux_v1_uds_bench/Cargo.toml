@@ -30,7 +30,7 @@ publish = false
 [dependencies]
 # `smux_v1` 的三个运行时 feature 与 `abs_art-facade` 的后端选择由本 crate 的 `rt-*`
 # feature 转发，因此这里必须关掉它的缺省（compio）后端。
-smux_v1 = { path = "../smux_v1", default-features = false }
+smux_core = { path = "../smux_core", default-features = false }
 
 # 三个运行时的 socket ↔ 环适配器。**必须与 `smux_v1` 依赖图上那份 git spec 逐字相同**
 # （同 URL、同 branch/缺省分支）：否则 Cargo 会把同名的 crate 当成两个 source 各检出
@@ -66,9 +66,9 @@ default = ["rt-compio"]
 # 每个 feature 恰好接通「一个运行时 + 它那一个适配器 + smux_v1 的对应后端」。
 # 不打开 `smux_v1/metrics`：本 bench 用零开销的 `NoMetrics`，让两条被测路径不被
 # 采集开销污染（理由见 `src/cfg.rs` 的模块文档）。
-rt-tokio  = ["dep:tokio", "dep:buffex_tokio_adapt", "smux_v1/test-tokio-runtime"]
-rt-compio = ["dep:compio", "dep:buffex_compio_adapt", "smux_v1/test-compio-runtime"]
-rt-smol   = ["dep:async-net", "dep:smol", "dep:buffex_smol_adapt", "smux_v1/test-smol-runtime"]
+rt-tokio  = ["dep:tokio", "dep:buffex_tokio_adapt", "smux_core/test-tokio-runtime"]
+rt-compio = ["dep:compio", "dep:buffex_compio_adapt", "smux_core/test-compio-runtime"]
+rt-smol   = ["dep:async-net", "dep:smol", "dep:buffex_smol_adapt", "smux_core/test-smol-runtime"]
 
 # crate 名与 bin 名都是下划线形式，nightly cargo 的 kebab-case 命名 lint 在这里纯属噪音。
 [lints.cargo]

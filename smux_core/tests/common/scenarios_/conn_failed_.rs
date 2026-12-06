@@ -52,7 +52,7 @@ use futures::{
     future::{Either, join_all, select},
     join,
 };
-use smux_v1::{
+use smux_core::{
     connection::{Dock, MuxError},
     metrics::ConnCloseReason,
 };

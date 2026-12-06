@@ -1,4 +1,4 @@
-use smux_v1::connection::TrConnCfg;
+use smux_core::connection::TrConnCfg;
 use tokio::net::{
     UnixListener as TokioUnixListener, UnixStream as TokioUnixStream,
 };

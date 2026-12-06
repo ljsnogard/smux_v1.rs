@@ -16,7 +16,7 @@ use std::{
 
 use buffex_smol_adapt::DefaultAllocConfig;
 use smol::net::{TcpListener, TcpStream};
-use smux_v1::x_deps::abs_art::TrLocalScope;
+use smux_core::x_deps::abs_art::TrLocalScope;
 
 use crate::{
     K_DRAIN_TICKS, Rt, Rx, Scope, Tx, assert_runtime,
@@ -33,7 +33,7 @@ pub fn run_blocking() -> ExitCode {
         ParsedArgs::Options(opts) => opts,
         ParsedArgs::Exit(code) => return code,
     };
-    let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+    let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
     match assert_runtime(&rt, opts.runtime) {
         Ok(()) => {}
         Err(err) => {

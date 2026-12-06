@@ -368,6 +368,8 @@ impl HandshakeParser {
 
 #[cfg(test)]
 mod tests_ {
+    use alloc::{vec, vec::Vec};
+
     use super::*;
     use crate::handshake::{K_ACCEPT_MAGIC, K_INVITE_MAGIC, codec_::write_frame_, opts::NegotiationKey};
 

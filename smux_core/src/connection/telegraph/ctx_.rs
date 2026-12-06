@@ -1,6 +1,6 @@
 use crate::connection::{
     Dock, MuxConnection, TrConnCfg,
-    owner_::{TgLenQueue_, TgOwner_},
+    owner_::{TgLenQueue_, TelegraphOwner_},
 };
 
 /// telegraph 端点身份的**共享守卫**：两份克隆（tx / rx）都丢掉时才释放身份。
@@ -21,7 +21,7 @@ where
     C: TrConnCfg,
 {
     /// 身份节点句柄（最后一份被丢弃时节点随之释放）。
-    owner_: TgOwner_<crate::connection::ConnChanOwnerAlloc_<C>>,
+    owner_: TelegraphOwner_<crate::connection::ConnChanOwnerAlloc_<C>>,
 
     /// 连接智能指针（投递释放消息用）。
     conn_: MuxConnection<C>,
@@ -35,7 +35,7 @@ where
     C: TrConnCfg,
 {
     /// 由身份句柄、连接与 dock 构造。
-    pub(super) fn new_(owner: TgOwner_<crate::connection::ConnChanOwnerAlloc_<C>>, conn: MuxConnection<C>, local_dock: Dock) -> Self {
+    pub(super) fn new_(owner: TelegraphOwner_<crate::connection::ConnChanOwnerAlloc_<C>>, conn: MuxConnection<C>, local_dock: Dock) -> Self {
         TelegraphCtxHolder_ {
             owner_: owner,
             conn_: conn,
@@ -44,7 +44,7 @@ where
     }
 
     /// 身份节点句柄（`TgRec_` 的位查询 / 置位用）。
-    pub(super) fn rec_(&self) -> &TgOwner_<crate::connection::ConnChanOwnerAlloc_<C>> {
+    pub(super) fn rec_(&self) -> &TelegraphOwner_<crate::connection::ConnChanOwnerAlloc_<C>> {
         &self.owner_
     }
 

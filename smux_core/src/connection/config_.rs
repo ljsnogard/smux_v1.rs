@@ -51,7 +51,7 @@ pub trait TrMuxAllocConfig {
     type ChanOwnerAlloc: AllocatorClone + Send + Sync + 'static;
 }
 
-/// `smux_v1::connection` 内部**所有分配器用途**的聚合。
+/// `smux_core::connection` 内部**所有分配器用途**的聚合。
 ///
 /// 每一项对应一类结构，而不是「一个全局分配器」：
 ///
@@ -87,7 +87,7 @@ where
     type LocalTableAlloc: AllocatorClone + Send + Sync + 'static;
 
     /// 连接核心 / 共享量 / 取消令牌的分配器。
-    type CoreAlloc: AllocatorClone + Send + Sync + 'static;
+    type ConnCoreAlloc: AllocatorClone + Send + Sync + 'static;
 
     /// 公共报文子流（`PublicChannel_` 与两条 ring）的分配器。
     type PublicAlloc: AllocatorClone + Send + Sync + 'static;
@@ -108,7 +108,7 @@ where
     fn local_table_alloc(&self) -> Self::LocalTableAlloc;
 
     /// 取连接核心分配器的实例。
-    fn core_alloc(&self) -> Self::CoreAlloc;
+    fn core_alloc(&self) -> Self::ConnCoreAlloc;
 
     /// 取公共子流分配器的实例。
     fn public_alloc(&self) -> Self::PublicAlloc;
@@ -135,7 +135,7 @@ where
     type MpmcAlloc<'a> = A;
     type AttachAlloc = A;
     type LocalTableAlloc = A;
-    type CoreAlloc = A;
+    type ConnCoreAlloc = A;
     type PublicAlloc = A;
 
     fn registry_alloc(&self) -> Self::RegistryAlloc {
@@ -158,7 +158,7 @@ where
         A::default()
     }
 
-    fn core_alloc(&self) -> Self::CoreAlloc {
+    fn core_alloc(&self) -> Self::ConnCoreAlloc {
         A::default()
     }
 

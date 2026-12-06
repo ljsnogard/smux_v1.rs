@@ -13,19 +13,16 @@ use mm_ptr::{Owned, Shared};
 
 use crate::{
     connection::{
+        self as conn,
         BufferedRx, BufferedTx, ControlState_, Dock, MainLoopErr_, MainLoopReply_, MainLoopRequest_, MuxError,
         PushErr_, TrConnAllocCfg, TrConnCfg, TcsAbandonGuard_, Tcs_,
         dock_binding::DockBinding,
-        main_loop_async_,
         public_channel_::{PublicChannel_, PublicChunkIo_},
-        ring_::new_buffered_channel,
-        session_::{MuxShared_, demux_loop_async_, mux_loop_async_, race_cancel_},
-
-        timer_::timer_loop_async_,
+        ring_, session_, timer_,
     },
     handshake::{agent::HandshakeDelivery, opts::HandshakeOpts},
     metrics::TrMetricsSink,
-    time::{ConnClock_, millis_of_},
+    time,
     x_deps::{abs_art, abs_cancel, abs_smux, gen_mcf2, mm_ptr},
 };
 use super::{
@@ -80,7 +77,7 @@ where
     C: TrConnCfg,
 {
     /// 指向演员核心的强引用；最后一个强引用消失时核心析构（并触发收尾）。
-    core_: Shared<MuxCore<C>, crate::connection::ConnCoreAlloc_<C>>,
+    core_: Shared<MuxCore<C>, conn::ConnCoreAlloc_<C>>,
 }
 
 impl<C> Clone for MuxConnection<C>
@@ -162,7 +159,7 @@ where
     ) -> Self
     where
         C: 'static + Clone,
-        crate::connection::ConnCoreAlloc_<C>: 'static,
+        conn::ConnCoreAlloc_<C>: 'static,
         C::Rt: ScopeHost,
     {
         let rt = config.runtime();
@@ -182,17 +179,17 @@ where
     ///
     /// 运行时值的类型就是 [`TrConnCfg::Rt`]：类型参数仍然只有 `C` 一个。
     pub fn new_with_rt<S>(
-        rt: &C::Rt,
+        clock_rt: &C::Rt,
         scope: &S,
         delivery: HandshakeDelivery<C::ConnTx, C::ConnRx>,
         config: C,
     ) -> Self
     where
         C: 'static + Clone,
-        crate::connection::ConnCoreAlloc_<C>: 'static,
+        conn::ConnCoreAlloc_<C>: 'static,
         S: TrLocalScope + Clone + 'static,
     {
-        Self::new_with_rt_(rt, scope, delivery, config)
+        Self::new_with_rt_(clock_rt, scope, delivery, config)
     }
 
     /// 两个公开构造入口的共同实现体。
@@ -204,7 +201,7 @@ where
     ) -> Self
     where
         C: 'static + Clone,
-        crate::connection::ConnCoreAlloc_<C>: 'static,
+        conn::ConnCoreAlloc_<C>: 'static,
         S: TrLocalScope + Clone + 'static,
     {
         let HandshakeDelivery { opts, tx, rx } = delivery;
@@ -222,7 +219,7 @@ where
         // 解复用：**直接读传输的读半边**（没有读泵，也没有连接读环）。
         let demux_fut = keep_queue_alive_(
             scope.clone(),
-            demux_loop_async_::<C, _>(
+            session_::demux_loop_async_::<C, _>(
                 rx,
                 shared_.clone(),
                 public_rx_w_,
@@ -234,7 +231,7 @@ where
         // 复用：**直接写传输的写半边**（没有写泵，也没有连接写环）。
         let mux_fut = keep_queue_alive_(
             scope.clone(),
-            mux_loop_async_::<C, _>(
+            session_::mux_loop_async_::<C, _>(
                 tx,
                 shared_.clone(),
                 public_tx_r_,
@@ -249,7 +246,7 @@ where
         // 控制面：请求队列 + 身份表写者（P1 接管 bind / listen / reserve）。
         let main_fut = keep_queue_alive_(
             scope.clone(),
-            main_loop_async_::<C, _>(
+            conn::main_loop_async_::<C, _>(
                 shared_.clone(),
                 control_.clone(),
                 public_tx_w_,
@@ -261,7 +258,7 @@ where
 
         let timer_fut = keep_queue_alive_(
             scope.clone(),
-            timer_loop_async_::<C, _>(shared_, core_.loop_token_(2usize)),
+            timer_::timer_loop_async_::<C, _>(shared_, core_.loop_token_(2usize)),
         );
         scope.spawn_local(timer_fut).detach();
 
@@ -287,7 +284,10 @@ where
 ///
 /// compio 后端的 `LocalScope` 是零大小标记（队列归运行时），本函数对它没有实际
 /// 保活作用，但形状一致、无需分支。
-async fn keep_queue_alive_<S, F>(scope: S, inner: F) -> <F as core::future::Future>::Output
+async fn keep_queue_alive_<S, F>(
+    scope: S,
+    inner: F,
+) -> <F as core::future::Future>::Output
 where
     F: core::future::Future,
 {
@@ -307,7 +307,7 @@ where
     /// 下存在，不在生产 API 上。
     #[cfg(feature = "test-loop-probe")]
     pub fn demux_ticks_(&self) -> u64 {
-        crate::connection::loop_probe_::demux_ticks_()
+        conn::loop_probe_::demux_ticks_()
     }
 
     /// 演员核心（crate 内部句柄与两个循环都经它访问共享状态）。
@@ -321,9 +321,9 @@ struct CoreBundle_<C>
 where
     C: TrConnCfg,
 {
-    core_: Shared<MuxCore<C>, crate::connection::ConnCoreAlloc_<C>>,
-    shared_: MuxShared_<C>,
-    control_: ControlState_<crate::connection::ConnAllocCfg_<C>>,
+    core_: Shared<MuxCore<C>, conn::ConnCoreAlloc_<C>>,
+    shared_: session_::MuxShared_<C>,
+    control_: ControlState_<conn::ConnAllocCfg_<C>>,
     public_tx_w_: BufferedTx,
     public_tx_r_: BufferedRx,
     public_rx_w_: BufferedTx,
@@ -335,18 +335,21 @@ where
     C: TrConnCfg,
 {
     /// 展开策略、建注册表与两条事件通道，并把全部共享状态装进核心。
-    fn build_(rt: &C::Rt, opts: HandshakeOpts, config: C) -> Self
-    {
+    fn build_(
+        clock_rt: &C::Rt,
+        opts: HandshakeOpts,
+        config: C,
+    ) -> Self {
         let max_packet_size = opts.basic_opts.max_packet_size;
-        let channel_timeout_millis = millis_of_(opts.basic_opts.max_channel_timeout);
+        let channel_timeout_millis = time::millis_of_(opts.basic_opts.max_channel_timeout);
         let pending_msg_cap = config.pending_msg_capacity();
         // 分配器配置按值交给各结构（它是「取分配器的配方」，不是可克隆的句柄）；
         // 每处各取一次。
-        let core_alloc: crate::connection::ConnCoreAlloc_<C> = config.alloc_cfg().core_alloc();
-        let public_alloc: crate::connection::ConnPublicAlloc_<C> =
+        let core_alloc: conn::ConnCoreAlloc_<C> = config.alloc_cfg().core_alloc();
+        let public_alloc: conn::ConnPublicAlloc_<C> =
             config.alloc_cfg().public_alloc();
         // 建连这一刻就是连接的 epoch；此后协议里的时间量一律是「自它起算的毫秒」。
-        let conn_clock = ConnClock_::new_(rt.clone());
+        let conn_clock = time::ConnClock_::new_(clock_rt.clone());
 
         // 注册表建连时按用途从配置取走各自的分配器实例（结构 / 身份节点 /
         // `Attach` 通道 / 取消令牌）。
@@ -355,12 +358,16 @@ where
         // 公共报文子流：两条普通 ring + 四路唤醒槽。容量下界保证一个最大控制帧的
         // chunk 能完整写进空 ring（设计稿 §5.3）；建环失败等同连接建立失败。
         let public_cap = PublicChunkIo_::ring_capacity_(max_packet_size);
-        let (public_tx_w_, public_tx_r_) =
-            new_buffered_channel(Owned::new_uninit_slice(public_cap, public_alloc.clone()))
-                .expect("公共 TX ring：容量由 max_packet_size 决定，失败等同分配失败");
-        let (public_rx_w_, public_rx_r_) =
-            new_buffered_channel(Owned::new_uninit_slice(public_cap, public_alloc.clone()))
-                .expect("公共 RX ring：容量由 max_packet_size 决定，失败等同分配失败");
+        let (public_tx_w_, public_tx_r_) = {
+            let owner = Owned::new_uninit_slice(public_cap, public_alloc.clone());
+            ring_::new_buffered_channel(owner)
+                .expect("公共 TX ring：容量由 max_packet_size 决定，失败等同分配失败")
+        };
+        let (public_rx_w_, public_rx_r_) = {
+            let owner = Owned::new_uninit_slice(public_cap, public_alloc.clone());
+            ring_::new_buffered_channel(owner)
+                .expect("公共 RX ring：容量由 max_packet_size 决定，失败等同分配失败")
+        };
         let public = PublicChannel_::new_(config.alloc_cfg());
 
         // 指标接收方在**建连这一刻**从配置克隆一份：循环不持有核心，拿不到
@@ -372,7 +379,7 @@ where
         // 解析到 `<&C::Metrics as Clone>::clone`（克隆**引用**），不是我们要的那一份值。
         let metrics = <C as TrConnCfg>::Metrics::clone(config.metrics());
 
-        let shared = MuxShared_::<C>::new_(
+        let shared = session_::MuxShared_::<C>::new_(
             reg.clone(),
             control.clone(),
             max_packet_size,
@@ -427,7 +434,10 @@ where
     }
 
     /// 测试专用：同时交出连接与循环共享面，供手动 `main_step_` 驱动。
-    pub(crate) fn new_test_bundle_(opts: HandshakeOpts, config: C) -> (Self, MuxShared_<C>) {
+    pub(crate) fn new_test_bundle_(
+        opts: HandshakeOpts,
+        config: C,
+    ) -> (Self, session_::MuxShared_<C>) {
         let rt = config.runtime();
         let CoreBundle_ { core_, shared_, .. } = CoreBundle_::build_(&rt, opts, config);
         (MuxConnection { core_ }, shared_)
@@ -592,7 +602,7 @@ where
         return false;
     }
 
-    let reply = race_cancel_(
+    let reply = session_::race_cancel_(
         &cancel,
         core::future::poll_fn(|cx| waiter.poll_wait_(cx)),
     )

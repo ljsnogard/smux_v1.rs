@@ -1,4 +1,4 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 #![feature(allocator_ext)]
 // `BTreeMap` / `BTreeSet` 的分配器参数（`new_in`）另有独立 feature 门；注册表的三张
 // 索引表都要用它指定分配器，因此与 `allocator_api` 一并打开。
@@ -9,13 +9,17 @@
 // 结果当「一定成功」使用（见 `connection::ring_::MuxChanBuffAlloc`）。
 // #![feature(try_trait_v2)]
 
-#![no_std]
-
 extern crate alloc;
 
 // 库构建（含集成测试链接的正常库）是 `no_std`；单元测试（`cfg(test)`）保留 std。
-// `test-loop-probe` 是测试专用 feature（`loop_probe_` 用 `std::thread_local!`），
-// 但它也会出现在「集成测试链接的正常库」构建里，因此需要显式引入 std。
+// 这两条 `extern crate std` 的差别：
+// - `cfg(test)`：单元测试要用 `std::thread` / `std::sync::mpsc` 等，且 `vec!` / `Vec`
+//   这些 std prelude 项只在 std 下可见；
+// - `test-loop-probe`：这是测试专用 feature（`loop_probe_` 用 `std::thread_local!`），
+//   但它也会出现在「集成测试链接的正常库」构建里（`not(test)`），因此单独引入。
+#[cfg(test)]
+extern crate std;
+
 #[cfg(all(not(test), feature = "test-loop-probe"))]
 extern crate std;
 
@@ -30,14 +34,14 @@ extern crate std;
 #[macro_use]
 mod multi_art_test_;
 
-/// 把 `multi_art_test_!` 放到 crate 根，供集成测试 `use smux_v1::multi_art_test_;`
+/// 把 `multi_art_test_!` 放到 crate 根，供集成测试 `use smux_core::multi_art_test_;`
 /// （`#[macro_export]` 只把它放在 crate 根的宏命名空间里，不产生可 `use` 的项）。
 #[doc(hidden)]
 #[allow(unused_imports)]
 pub use multi_art_test_ as _;
 
 /// 同上：把 `single_runtime_test_!` 放到 crate 根，供集成测试
-/// `use smux_v1::single_runtime_test_;`。
+/// `use smux_core::single_runtime_test_;`。
 #[doc(hidden)]
 #[allow(unused_imports)]
 pub use single_runtime_test_ as _;

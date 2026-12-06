@@ -5,7 +5,7 @@
 # 「默认后端」没有唯一解，直接编译失败。单独构建的方法见各自的 README / justfile。
 members = [
     "abs_smux",
-    "smux_v1",
+    "smux_core",
     "smux_v1_listener",
 ]
 resolver = "3"

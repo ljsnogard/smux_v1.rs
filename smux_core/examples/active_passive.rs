@@ -15,6 +15,7 @@
 //! 运行：`cargo run --example active_passive`
 
 use core::mem::MaybeUninit;
+use std::alloc::Global;
 
 use abs_art::TrLocalScope;
 use abs_smux::{
@@ -31,7 +32,7 @@ use buffex::{
 };
 use buffex_compio_adapt::{ReadAsInput, WriteAsOutput};
 use mm_ptr::{Owned, Shared, x_deps::abs_mm::CoreAlloc};
-use smux_v1::{
+use smux_core::{
     connection::{DefaultConnCfg, Dock, MuxChanBuffOwnedBy, MuxConnection},
     flow_ctrl::DefaultPolicy,
     handshake::{
@@ -54,6 +55,9 @@ type Rt = abs_art_facade::Runtime;
 /// 泛型参数顺序是 `<W, R, M, P, Rt>`：`M`（metrics 接收方）排在策略之前，本示例
 /// 不需要上报，因此填 [`NoMetrics`]。
 type Cfg = DefaultConnCfg<Tx, Rx, NoMetrics, DefaultPolicy, Rt>;
+
+/// 示例统一的错误类型：`?` 经 `mm_ptr` 的 `From<E>` 把具体错误装箱成错误对象。
+type Error_ = Owned<dyn core::error::Error + Send + Sync + 'static, Global>;
 /// 本示例用的**本地作用域**类型：五个循环的投递点，由运行时值交出。
 ///
 /// 与 [`Rt`] 一样取 bridge 的**裸名**——这样示例与库用的就是同一个后端解析结果，
@@ -74,7 +78,7 @@ const K_PUMP_CHUNK: usize = 4096usize;
 /// 缺省后端即 **compio**（bridge 的 `default-backend-compio`），因此本示例直接用
 /// compio 的运行时与 socket：`cargo run --example active_passive` 不需要任何 feature。
 #[compio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Error_> {
     // compio 0.19 的 `UnixStream` 没有 `pair()`：先建 `std` socket 对，再逐个注册进
     // 当前运行时（与 `tests/common/socket_.rs` 的 compio 版同款）。
     let (std_a, std_b) = std::os::unix::net::UnixStream::pair()?;
@@ -105,7 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // `close_async`；本示例把它留到最后统一丢弃。
         let (conn_a, conn_b) = (a?, b?);
         drop((conn_a, conn_b));
-        Result::<(), Box<dyn std::error::Error>>::Ok(())
+        Result::<(), Error_>::Ok(())
     };
     let pumps = async {
         futures::join!(
@@ -125,7 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 futures::future::Either::Left((res, _pumps)) => res,
                 // 四个泵全部退出 ⇒ 场景没能跑完。
                 futures::future::Either::Right((_pump_outs, _scenario)) => {
-                    Result::Err("传输泵在场景完成之前全部退出".into())
+                    Result::Err(std::io::Error::other("传输泵在场景完成之前全部退出").into())
                 }
             }
         })
@@ -142,7 +146,7 @@ async fn active(
     _scope: &Scope,
     rx: Rx,
     tx: Tx,
-) -> Result<MuxConnection<Cfg>, Box<dyn std::error::Error>> {
+) -> Result<MuxConnection<Cfg>, Error_> {
     // ① 握手（不需要运行时值，也不需要作用域）
     let delivery = HandshakeAgent::new(tx, rx)
         .invite_async(&BasicOpts::default(), AcceptAllEntries)
@@ -185,7 +189,7 @@ async fn passive(
     _scope: &Scope,
     rx: Rx,
     tx: Tx,
-) -> Result<MuxConnection<Cfg>, Box<dyn std::error::Error>> {
+) -> Result<MuxConnection<Cfg>, Error_> {
     // ① 握手（不需要运行时值，也不需要作用域）
     let delivery = HandshakeAgent::new(tx, rx)
         .listen_async(&BasicOpts::default(), AcceptAllEntries)
@@ -231,7 +235,7 @@ async fn passive(
 /// 交给连接当作本条子流的发送 / 接收环。
 ///
 /// 这正是上游 `TrPrepareRing` 的用法：**类型与容量都由调用方当场决定**，
-/// 配置不再规定它们（见 `smux_v1::connection::ring_` 模块文档）。
+/// 配置不再规定它们（见 `smux_core::connection::ring_` 模块文档）。
 struct DemoRing_ {
     cap_: usize,
 }

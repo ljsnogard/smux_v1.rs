@@ -1,9 +1,9 @@
 //! **内置**的 bench / debug 采集器：mux 自己也需要的那个 sink。
 //!
-//! # 形状：`Arc` 包住的独立计数
+//! # 形状：`Shared` 包住的独立计数
 //!
 //! ```text
-//! let sink = DebugMetrics::default();   ← 自己的一份计数（内部 Arc 新分配一次）
+//! let sink = DebugMetrics::default();   ← 自己的一份计数（内部 `Shared` 新分配一次）
 //! let handle = sink.clone();            ← 交给配置；与 sink 指向**同一份**计数
 //! ...
 //! let snap = sink.snapshot();           ← 读自己那一份
@@ -18,7 +18,7 @@
 //!
 //! # 代价：构造时一次分配（热路径没有）
 //!
-//! `Arc::new` 只在**造 sink 那一刻**发生一次；`Clone` 只是引用计数 +1，而每个上报调用点
+//! `Shared::new` 只在**造 sink 那一刻**发生一次；`Clone` 只是引用计数 +1，而每个上报调用点
 //! 是「一次指针解引用 + 一次 `Relaxed` 原子加」，与「全局静态计数」形态没有可测差别。
 //!
 //! 那次分配走**全局分配器**，且它可能由 mux 的代码触发——例如
@@ -34,8 +34,8 @@
 //! # Examples
 //!
 //! ```
-//! use smux_v1::connection::{Dock, FrameKind};
-//! use smux_v1::metrics::{DebugMetrics, FrameDir, TrMetricsSink};
+//! use smux_core::connection::{Dock, FrameKind};
+//! use smux_core::metrics::{DebugMetrics, FrameDir, TrMetricsSink};
 //!
 //! let sink = DebugMetrics::default();
 //! sink.on_frame(FrameDir::Send, Dock::new(3u32), Dock::new(7u32), FrameKind::Data, 128);
@@ -51,8 +51,10 @@
 //! assert_eq!(alias.snapshot().frames_sent, 1);
 //! ```
 
-use alloc::sync::Arc;
+use alloc::alloc::Global;
 use core::sync::atomic::{AtomicU64, Ordering};
+
+use mm_ptr::Shared;
 
 use crate::{
     connection::{Dock, FrameKind, MuxError},
@@ -89,7 +91,7 @@ const fn kind_index_(kind: FrameKind) -> usize {
     }
 }
 
-/// 一份计数的**本体**（`Arc` 的被指对象）。
+/// 一份计数的**本体**（`Shared` 的被指对象）。
 ///
 /// 内部全是 `Relaxed` 原子、没有堆结构；除 [`DebugMetrics::reset`] 外只增不减。
 /// 它是私有实现细节——对外只经 [`DebugMetrics`] 的句柄读写。
@@ -121,7 +123,7 @@ struct Counters_ {
 /// # Examples
 ///
 /// ```
-/// use smux_v1::metrics::{DebugMetrics, DebugSnapshot};
+/// use smux_core::metrics::{DebugMetrics, DebugSnapshot};
 ///
 /// let sink = DebugMetrics::default();
 /// let snap: DebugSnapshot = sink.snapshot();
@@ -184,8 +186,8 @@ impl DebugSnapshot {
     /// # Examples
     ///
     /// ```
-    /// use smux_v1::connection::FrameKind;
-    /// use smux_v1::metrics::DebugSnapshot;
+    /// use smux_core::connection::FrameKind;
+    /// use smux_core::metrics::DebugSnapshot;
     ///
     /// let snap = DebugSnapshot::default();
     /// assert_eq!(snap.sent_of(FrameKind::Data), 0);
@@ -199,8 +201,8 @@ impl DebugSnapshot {
     /// # Examples
     ///
     /// ```
-    /// use smux_v1::connection::FrameKind;
-    /// use smux_v1::metrics::DebugSnapshot;
+    /// use smux_core::connection::FrameKind;
+    /// use smux_core::metrics::DebugSnapshot;
     ///
     /// let snap = DebugSnapshot::default();
     /// assert_eq!(snap.recv_of(FrameKind::Pulse), 0);
@@ -210,7 +212,7 @@ impl DebugSnapshot {
     }
 }
 
-/// **内置采集器**：`Arc` 包住的一份独立计数。
+/// **内置采集器**：`Shared` 包住的一份独立计数。
 ///
 /// 形状、代价与用法见[模块文档](self)：它是 `Clone + Default` 的**值语义句柄**——
 /// `clone()` 与本体指向同一份计数，`default()` 造一份新的。因此
@@ -222,7 +224,7 @@ impl DebugSnapshot {
 /// # Examples
 ///
 /// ```
-/// use smux_v1::metrics::{DebugMetrics, TrMetricsSink};
+/// use smux_core::metrics::{DebugMetrics, TrMetricsSink};
 ///
 /// let sink = DebugMetrics::default();
 /// sink.on_conn_opened();
@@ -231,8 +233,21 @@ impl DebugSnapshot {
 /// sink.reset();
 /// assert_eq!(sink.snapshot().conns_opened, 0);
 /// ```
-#[derive(Debug, Clone, Default)]
-pub struct DebugMetrics(Arc<Counters_>);
+#[derive(Clone)]
+pub struct DebugMetrics(Shared<Counters_, Global>);
+
+impl Default for DebugMetrics {
+    fn default() -> Self {
+        DebugMetrics(Shared::new(Counters_::default(), Global))
+    }
+}
+
+impl core::fmt::Debug for DebugMetrics {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // 打印被指对象本身（与 `Arc` 的 `Debug` 输出一致），而不是 `Shared` 的指针。
+        f.debug_tuple("DebugMetrics").field(&*self.0).finish()
+    }
+}
 
 impl DebugMetrics {
     /// 读**这一份** sink 的现状快照（每个计数一次 `Relaxed` load；不做整体串行化）。
@@ -244,7 +259,7 @@ impl DebugMetrics {
     /// # Examples
     ///
     /// ```
-    /// use smux_v1::metrics::DebugMetrics;
+    /// use smux_core::metrics::DebugMetrics;
     ///
     /// let sink = DebugMetrics::default();
     /// assert_eq!(sink.snapshot().frames_sent, 0);
@@ -285,7 +300,7 @@ impl DebugMetrics {
     /// # Examples
     ///
     /// ```
-    /// use smux_v1::metrics::{DebugMetrics, TrMetricsSink};
+    /// use smux_core::metrics::{DebugMetrics, TrMetricsSink};
     ///
     /// let sink = DebugMetrics::default();
     /// sink.on_conn_opened();

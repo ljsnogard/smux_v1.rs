@@ -53,7 +53,7 @@ use abs_smux::{
 use buffex::x_deps::abs_buff::{TrBuffRead, TrBuffWrite};
 use futures::join;
 use mm_ptr::x_deps::abs_mm::CoreAlloc;
-use smux_v1::{
+use smux_core::{
     connection::{
         BufferedRx, BufferedTx, ChannelRx, ChannelTx, Dock, MuxConnection, MuxError,
     },
@@ -65,7 +65,7 @@ use smux_v1::{
 };
 
 use buffex::x_deps::abs_cancel::{CancelledToken, TrMayCancel};
-use smux_v1::connection::HandleError;
+use smux_core::connection::HandleError;
 
 use crate::common::{
     ClosurePrepare, K_CHANNEL_CAPACITY, K_NET_BUFFER_SIZE, SmokeBuff, SmokeConn, SmokeMuxConfig,
@@ -109,7 +109,7 @@ const K_SILENT_TIMEOUT: Duration = Duration::from_secs(3600u64);
 /// `max_channel_timeout` 是双方协商出来的**同一个**值，而本文件的两条路线都需要
 /// 「一端活跃、一端静默」这种非对称配置：对端可能因为版本或配置不同而不做保活，
 /// 这正是空闲超时要覆盖的真实情形。因此握手完成后直接改写各自的
-/// [`HandshakeDelivery::opts`](smux_v1::handshake::agent::HandshakeDelivery)（字段公开）。
+/// [`HandshakeDelivery::opts`](smux_core::handshake::agent::HandshakeDelivery)（字段公开）。
 async fn connect_asymmetric_<RT>(
     rt: &RT,
     tx_a: RingTx,

@@ -14,7 +14,7 @@ use mm_ptr::Shared;
 use crate::connection::{
     Dock, MuxError, TrConnAllocCfg,
     mux_connection::ReserveErr_,
-    owner_::{ChannelOwner_, LsnOwner_, TgOwner_},
+    owner_::{ChannelOwner_, LsnOwner_, TelegraphOwner_},
     pending_msg_::PendingMsgApp_,
     tcs_::Tcs_,
 };
@@ -224,7 +224,7 @@ where
     Inbound(Option<(Dock, ChannelOwner_<C::ChanOwnerAlloc>, PendingMsgApp_)>),
 
     /// `OpenTelegraph` 的答复：该端点的身份节点句柄。
-    Telegraph(TgOwner_<C::ChanOwnerAlloc>),
+    Telegraph(TelegraphOwner_<C::ChanOwnerAlloc>),
 }
 
 /// `main_loop` 的统一错误。

@@ -53,15 +53,12 @@ use gen_mcf2::gen_may_cancel_future;
 
 use crate::{
     connection::{
+        self as conn,
         BufferedRx, BufferedTx, Dock, MuxConnection, MuxError, TrConnCfg,
-        // config_::TrMuxAllocConfig,
         owner_::ChannelOwner_,
-        session_::race_cancel_,
-        signal_::{
-            HINT_W_TX_CLOSED,
-        },
+        session_, signal_,
     },
-    flow_ctrl::Credit,
+    flow_ctrl,
     x_deps::{abs_buff, abs_cancel, abs_smux, anylr, buffex, gen_mcf2},
 };
 
@@ -101,7 +98,7 @@ where
     ring_: BufferedTx,
 
     /// 该子流的共享状态（「已入队」去重与关闭记账）。
-    owner_: ChannelOwner_<crate::connection::ConnChanOwnerAlloc_<C>>,
+    owner_: ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
 
     /// 连接智能指针：通知写循环 + 保活。
     conn_: MuxConnection<C>,
@@ -118,7 +115,7 @@ where
     /// 与接收侧的临界区同源——都取自
     /// [`TrFlowCtrlPolicy::critical_denominator`]，只是这里量的是「待发积压」而
     /// 不是「剩余接收容量」。两侧对称的含义是一致的：**剩余不足 1/N 就每变必报**。
-    backlog_: Credit,
+    backlog_: flow_ctrl::Credit,
 
     /// 最近一次通知写循环时，发送环是否已经处于临界区。
     ///
@@ -140,11 +137,11 @@ where
     /// `abs_smux` 的 trait 产出。
     pub(crate) fn new_(
         ring: BufferedTx,
-        owner: ChannelOwner_<crate::connection::ConnChanOwnerAlloc_<C>>,
+        owner: ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
         conn: MuxConnection<C>,
         local_dock: Dock,
         remote_dock: Dock,
-        backlog: Credit,
+        backlog: flow_ctrl::Credit,
     ) -> Self {
         ChannelTx {
             ring_: ring,
@@ -184,7 +181,7 @@ where
         // 空环也通知：见上方文档（丢唤醒）。
         if congested || edge || queued == 0u64 {
             #[cfg(feature = "test-loop-probe")]
-            crate::connection::loop_probe_::event_tx_ready_attempt_(
+            conn::loop_probe_::event_tx_ready_attempt_(
                 queued == 0u64,
                 congested,
                 edge,
@@ -195,12 +192,12 @@ where
                 self.conn_
                     .core_()
                     .reg_()
-                    .raise_write_hint_(crate::connection::signal_::HINT_W_TX_READY);
+                    .raise_write_hint_(conn::signal_::HINT_W_TX_READY);
                 #[cfg(feature = "test-loop-probe")]
-                crate::connection::loop_probe_::event_tx_ready_result_(true);
+                conn::loop_probe_::event_tx_ready_result_(true);
             } else {
                 #[cfg(feature = "test-loop-probe")]
-                crate::connection::loop_probe_::event_tx_ready_dedup_();
+                conn::loop_probe_::event_tx_ready_dedup_();
             }
         }
     }
@@ -327,7 +324,7 @@ where
             self.conn_
                 .core_()
                 .reg_()
-                .raise_write_hint_(HINT_W_TX_CLOSED);
+                .raise_write_hint_(signal_::HINT_W_TX_CLOSED);
         }
     }
 
@@ -551,7 +548,7 @@ where
 
     /// 该子流的共享状态（「已消费」去重位在锁外，见
     /// [`ChannelOwner_::mark_rx_consumed_`]）。
-    owner_: ChannelOwner_<crate::connection::ConnChanOwnerAlloc_<C>>,
+    owner_: ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
 
     /// 连接智能指针：通知写循环 + 保活。
     conn_: MuxConnection<C>,
@@ -570,7 +567,7 @@ where
     /// 由环消费端、共享状态、连接与 dock 对构造；可见性同 [`ChannelTx::new_`]。
     pub(crate) fn new_(
         ring: BufferedRx,
-        owner: ChannelOwner_<crate::connection::ConnChanOwnerAlloc_<C>>,
+        owner: ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
         conn: MuxConnection<C>,
         local_dock: Dock,
         remote_dock: Dock,
@@ -604,19 +601,19 @@ where
     /// 消费会重新置位并投递，不会丢。
     fn notify_consumed_(&mut self) {
         #[cfg(feature = "test-loop-probe")]
-        crate::connection::loop_probe_::event_rx_consumed_attempt_();
+        conn::loop_probe_::event_rx_consumed_attempt_();
         if !self.owner_.mark_rx_consumed_() {
             #[cfg(feature = "test-loop-probe")]
-            crate::connection::loop_probe_::event_rx_consumed_dedup_();
+            conn::loop_probe_::event_rx_consumed_dedup_();
             return;
         }
         // 位化：只 raise 合并提示，读循环按全表重算水位（清位顺序保证不丢）。
         self.conn_
             .core_()
             .reg_()
-            .raise_read_hint_(crate::connection::signal_::HINT_R_RX_CONSUMED);
+            .raise_read_hint_(conn::signal_::HINT_R_RX_CONSUMED);
         #[cfg(feature = "test-loop-probe")]
-        crate::connection::loop_probe_::event_rx_consumed_result_(true);
+        conn::loop_probe_::event_rx_consumed_result_(true);
     }
 
     /// 从接收环读满 `out`。
@@ -701,7 +698,7 @@ where
             self.conn_
                 .core_()
                 .control_()
-                .raise_main_hint_(crate::connection::HINT_MAIN_RESET);
+                .raise_main_hint_(conn::HINT_MAIN_RESET);
         }
     }
 
@@ -987,7 +984,7 @@ where
             Poll::Pending => return Poll::Pending,
         }
     });
-    match race_cancel_(cancel, wait).await {
+    match session_::race_cancel_(cancel, wait).await {
         Option::Some(result) => result,
         Option::None => Result::Err(ProducerError::Cancelled),
     }
@@ -1013,7 +1010,7 @@ where
             Poll::Pending => return Poll::Pending,
         }
     });
-    match race_cancel_(cancel, wait).await {
+    match session_::race_cancel_(cancel, wait).await {
         Option::Some(result) => result,
         Option::None => Result::Err(ConsumerError::Cancelled),
     }

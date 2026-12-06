@@ -25,7 +25,7 @@
 //! 串起来——服务端先起监听、客户端再去拨号，两者在同一个 `join!` 里推进即可。
 
 use futures::future::join_all;
-use smux_v1::x_deps::abs_art::TrLocalScope;
+use smux_core::x_deps::abs_art::TrLocalScope;
 
 use crate::{CaseEnv, case_io, cli_::CaseSpec, hub::CaseHub, hub::TaskTime, payload};
 
@@ -98,7 +98,7 @@ where
 async fn run_smux_server<E>(
     env: &E,
     scope: &crate::Scope,
-    listener: &mut smux_v1::connection::ChannelListener<crate::Cfg>,
+    listener: &mut smux_core::connection::ChannelListener<crate::Cfg>,
     hub: &CaseHub,
     spec: &CaseSpec,
 ) -> Result<(), String>

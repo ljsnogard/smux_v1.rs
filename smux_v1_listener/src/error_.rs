@@ -21,7 +21,7 @@ pub enum SmuxListenerError<AE> {
     /// **本次**等待被取消。
     ///
     /// 取消令牌由调用方在**每一次**等待上自己施加
-    /// （[`TrMayCancel::may_cancel_with`](smux_v1::x_deps::abs_cancel::TrMayCancel::may_cancel_with)），
+    /// （[`TrMayCancel::may_cancel_with`](smux_core::x_deps::abs_cancel::TrMayCancel::may_cancel_with)），
     /// 它只表示这一次 [`next_async`](crate::listening::SmuxListener) 调用被中止：
     /// listener 本身仍然可用，已经排进队列的连接不会丢，下一次调用会立刻把它取出来。
     #[error("本次等待入向连接被取消")]

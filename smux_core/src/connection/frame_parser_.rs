@@ -331,7 +331,7 @@ fn assemble_(slots: &Slots_, payload_len: usize) -> Result<FrameHeader, MuxError
 /// `ignore`、不参与文档测试；接入并导出后应改回可编译的示例。
 ///
 /// ```ignore
-/// use smux_v1::connection::{Consume_, FrameHeaderParser, FrameKind};
+/// use smux_core::connection::{Consume_, FrameHeaderParser, FrameKind};
 ///
 /// // DATA 帧：帧首 0x05，LocalDock=3、RemoteDock=2、PayloadLen=0。
 /// let bytes: [u8; 7] = [0x05, 0x00, 0x03, 0x01, 0x02, 0x02, 0x00];
@@ -399,7 +399,7 @@ impl FrameHeaderParser {
     /// # Examples
     ///
     /// ```ignore
-    /// use smux_v1::connection::FrameHeaderParser;
+    /// use smux_core::connection::FrameHeaderParser;
     ///
     /// let parser = FrameHeaderParser::new();
     /// assert!(parser.is_started_());
@@ -452,7 +452,7 @@ impl FrameHeaderParser {
     /// # Examples
     ///
     /// ```ignore
-    /// use smux_v1::connection::{Consume_, FrameHeaderParser};
+    /// use smux_core::connection::{Consume_, FrameHeaderParser};
     ///
     /// // 最小 DATA 帧头：帧首 + LocalDock=1 + RemoteDock=2 + PayloadLen=0。
     /// let mut parser = FrameHeaderParser::new();
@@ -611,7 +611,7 @@ impl FrameHeaderParser {
     /// # Examples
     ///
     /// ```ignore
-    /// use smux_v1::connection::{Consume_, FrameHeaderParser};
+    /// use smux_core::connection::{Consume_, FrameHeaderParser};
     ///
     /// let mut parser = FrameHeaderParser::new();
     /// // ……逐字节喂入，直到 `Consume_::Done`……
@@ -728,6 +728,7 @@ pub(crate) fn decode_header_sync_(bytes: &[u8]) -> Result<(FrameHeader, usize), 
 
 #[cfg(test)]
 mod tests_ {
+    use alloc::{vec, vec::Vec};
     use abs_buff::SliceBuffRead;
 
     use super::*;

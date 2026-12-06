@@ -21,7 +21,7 @@
 use std::time::Duration;
 
 use buffex_tokio_adapt::{BuffRead, BuffWrite, DefaultAllocConfig};
-use smux_v1::{
+use smux_core::{
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},
         opts::BasicOpts,
@@ -66,7 +66,7 @@ fn manual_form_handshakes_without_any_pump_() {
 
     rt.block_on(async {
         // 运行时值与作用域都取"当前装配的默认后端"（本 target 由 feature 固定为 tokio）。
-        let scope = smux_v1::x_deps::abs_art_facade::default_rt_().local_scope();
+        let scope = smux_core::x_deps::abs_art_facade::default_rt_().local_scope();
 
         let (a, b) = UnixStream::pair().expect("建立 UNIX socket 对");
         let (tx_a, rx_a) = make_manual_halves_(a, 1024usize);

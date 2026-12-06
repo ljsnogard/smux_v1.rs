@@ -26,7 +26,7 @@ use abs_buff::{
     buffer::{TrSegmRef, TrSegmView},
 };
 use buffex::x_deps::abs_buff::{self, buffer::{TrConsumerState, TrProducerState}};
-use smux_v1::connection::{Dock, MuxConnection, RecvDatagram, TrConnCfg, Sender};
+use smux_core::connection::{Dock, MuxConnection, RecvDatagram, TrConnCfg, Sender};
 
 use crate::common::{
     OpenTelegraphClosureExt, SmokeMuxConfig, TrSmokeRt, TrSmokeScope,

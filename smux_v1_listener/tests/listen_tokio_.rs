@@ -21,7 +21,7 @@
 use abs_art_tokio::Runtime as TokioRuntime;
 use abs_async_iter::TrAsyncIterator;
 use buffex_tokio_adapt::{BuffRead, BuffWrite, DefaultAllocConfig};
-use smux_v1::{
+use smux_core::{
     connection::{Dock, TrConnCfg},
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},
@@ -106,7 +106,7 @@ async fn tokio_next_async_cancellable_and_close_async_() {
 
     let cfg = TestCfg {
         rt_: rt.clone(),
-        conn_: TcpConnCfg::make_with_rt(smux_v1::flow_ctrl::DefaultPolicy, rt.clone()),
+        conn_: TcpConnCfg::make_with_rt(smux_core::flow_ctrl::DefaultPolicy, rt.clone()),
     };
     let mut listener = SmuxListener::new_(TcpTransport::new(bound), cfg, AcceptAll, scope.clone());
 
@@ -187,14 +187,14 @@ const _: fn() = || {
         Cfg: TrListenerConfig + Clone + 'static,
         A: TrInbound<ConnCfg = Cfg::Conn> + 'static,
         N: TrNegotiatorFactory + Clone + 'static,
-        U: smux_v1::x_deps::abs_art::TrLocalScope + Clone + 'static,
+        U: smux_core::x_deps::abs_art::TrLocalScope + Clone + 'static,
     {
         fn uses_next_async_<Cfg, A, N, U>(listener: &mut SmuxListener<Cfg, A, N, U>)
         where
             Cfg: TrListenerConfig + Clone + 'static,
             A: TrInbound<ConnCfg = Cfg::Conn> + 'static,
             N: TrNegotiatorFactory + Clone + 'static,
-            U: smux_v1::x_deps::abs_art::TrLocalScope + Clone + 'static,
+            U: smux_core::x_deps::abs_art::TrLocalScope + Clone + 'static,
         {
             drop(TrAsyncIterator::next_async(listener));
         }
@@ -232,7 +232,7 @@ async fn tokio_tcp_delivers_handshaken_connection_() {
 
     let cfg = TestCfg {
         rt_: rt.clone(),
-        conn_: TcpConnCfg::make_with_rt(smux_v1::flow_ctrl::DefaultPolicy, rt.clone()),
+        conn_: TcpConnCfg::make_with_rt(smux_core::flow_ctrl::DefaultPolicy, rt.clone()),
     };
     let mut listener = SmuxListener::new_(TcpTransport::new(bound), cfg, AcceptAll, scope.clone());
 
@@ -297,7 +297,7 @@ async fn tokio_uds_delivers_handshaken_connection_() {
 
     let cfg = TestCfg {
         rt_: rt.clone(),
-        conn_: UdsConnCfg::make_with_rt(smux_v1::flow_ctrl::DefaultPolicy, rt.clone()),
+        conn_: UdsConnCfg::make_with_rt(smux_core::flow_ctrl::DefaultPolicy, rt.clone()),
     };
     let mut listener = SmuxListener::new_(UdsTransport::new(bound), cfg, AcceptAll, scope.clone());
 
@@ -358,5 +358,5 @@ const _: fn() = || {
     fn assert_send_sync_<T: Send + Sync>() {}
 
     assert_send_sync_::<TestCfg<TcpConnCfg>>();
-    assert_send_sync_::<smux_v1::connection::MuxConnection<TcpConnCfg>>();
+    assert_send_sync_::<smux_core::connection::MuxConnection<TcpConnCfg>>();
 };

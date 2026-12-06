@@ -5,7 +5,7 @@
 //! 成功 / 失败分支、debug 构建下的断言提示）由 `abs_art` 各后端的 doctest 与本仓类型
 //! 文档承担。
 
-use smux_v1::connection::{BufferedRx, BufferedTx, CurrentConnCfg, MuxConnection};
+use smux_core::connection::{BufferedRx, BufferedTx, CurrentConnCfg, MuxConnection};
 
 /// 测试 `CurrentConnCfg` 让 `MuxConnection` 在**默认（compio）装配**下也是
 /// `Send + Sync`——这正是本配置存在的理由。

@@ -14,7 +14,7 @@ use buffex::x_deps::abs_buff::{
 };
 use mm_ptr::x_deps::abs_mm::CoreAlloc;
 use abs_smux::conf::TrMuxConfig;
-use smux_v1::{
+use smux_core::{
     connection::{Dock, MuxConnection, TrConnCfg},
     flow_ctrl::DefaultPolicy,
     metrics::NoMetrics,
@@ -160,7 +160,7 @@ where
     RT: TrSmokeRt,
 {
     type Rt = RT;
-    type AllocCfg<'a> = smux_v1::connection::SingleConnAllocCfg;
+    type AllocCfg<'a> = smux_core::connection::SingleConnAllocCfg;
     type Policy = DefaultPolicy;
     type ConnTx = W;
     type ConnRx = R;
@@ -171,7 +171,7 @@ where
     }
 
     fn alloc_cfg(&self) -> Self::AllocCfg<'static> {
-        smux_v1::connection::SingleConnAllocCfg::default()
+        smux_core::connection::SingleConnAllocCfg::default()
     }
 
     fn policy(&self) -> &Self::Policy {
@@ -250,7 +250,7 @@ where
     RT: TrSmokeRt,
 {
     type Rt = RT;
-    type AllocCfg<'a> = smux_v1::connection::SingleConnAllocCfg;
+    type AllocCfg<'a> = smux_core::connection::SingleConnAllocCfg;
     type Policy = DefaultPolicy;
     type ConnTx = W;
     type ConnRx = R;
@@ -261,7 +261,7 @@ where
     }
 
     fn alloc_cfg(&self) -> Self::AllocCfg<'static> {
-        smux_v1::connection::SingleConnAllocCfg::default()
+        smux_core::connection::SingleConnAllocCfg::default()
     }
 
     fn policy(&self) -> &Self::Policy {
@@ -305,7 +305,7 @@ pub const K_FLOW_CTRL_SMALL_LEN: usize = 256;
 /// # Panics
 ///
 /// 不在所选后端的运行时上下文内时 panic（与生产路径
-/// [`DefaultConnCfg::new`](smux_v1::connection::DefaultConnCfg::new) 一致）。
+/// [`DefaultConnCfg::new`](smux_core::connection::DefaultConnCfg::new) 一致）。
 pub fn default_rt_() -> DefaultRt {
     abs_art_facade::default_rt_()
 }
@@ -338,7 +338,7 @@ pub fn default_rt_() -> DefaultRt {
 /// let rt = common::default_rt_();
 /// common::assert_runtime_is_(&rt, RuntimeTag::Tokio);
 /// ```
-pub fn assert_runtime_is_<R>(rt: &R, expected: smux_v1::x_deps::RuntimeTag)
+pub fn assert_runtime_is_<R>(rt: &R, expected: smux_core::x_deps::RuntimeTag)
 where
     R: abs_art::TrAsyncRuntime,
 {

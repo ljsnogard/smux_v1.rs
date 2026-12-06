@@ -116,8 +116,8 @@ pub(crate) const K_DEFAULT_CHECKSUM: HandshakeChecksum = HandshakeChecksum::Crc1
 /// # Examples
 ///
 /// ```
-/// use smux_v1::handshake::HandshakeChecksum;
-/// use smux_v1::handshake::opts::NegotiationValType;
+/// use smux_core::handshake::HandshakeChecksum;
+/// use smux_core::handshake::opts::NegotiationValType;
 ///
 /// // 帧首声明的 `val_type` 决定校验算法与校验码长度。
 /// let algo = HandshakeChecksum::try_new(NegotiationValType::BeU24).unwrap();

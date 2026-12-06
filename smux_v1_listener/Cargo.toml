@@ -20,7 +20,7 @@ buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", o
 buffex_smol_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
 buffex_tokio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
 
-smux_v1 = { path = "../smux_v1", default-features = false }
+smux_core = { path = "../smux_core", default-features = false }
 
 # 三个运行时的 socket 类型（`TcpListener` / `UnixListener` 及其流）。版本与 feature
 # 同样与 `smux_v1` 的 `dev-dependencies` 对齐：版本一旦不同，`compio::net::TcpStream`

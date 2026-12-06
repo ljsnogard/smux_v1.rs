@@ -110,6 +110,8 @@ fn transport_direction_(write: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests_ {
+    use alloc::string::ToString;
+
     use super::*;
 
     use crate::connection::{BindError, HandleError};

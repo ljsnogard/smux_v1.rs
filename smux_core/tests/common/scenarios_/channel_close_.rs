@@ -23,7 +23,7 @@ use buffex::x_deps::abs_buff::{
 };
 use core::future::IntoFuture;
 use futures::future::poll_immediate;
-use smux_v1::connection::Dock;
+use smux_core::connection::Dock;
 
 use crate::common::{
     AcceptAsyncClosureExt,

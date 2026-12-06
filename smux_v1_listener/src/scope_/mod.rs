@@ -12,14 +12,14 @@
 //! 因此这里为三套运行时的具名 `Runtime` 各写一条实现。它们是外部类型 + 本地 trait，
 //! 孤儿规则允许。
 //!
-//! # 与 [`TrTime`](smux_v1::time::TrTime) 的关系
+//! # 与 [`TrTime`](smux_core::time::TrTime) 的关系
 //!
 //! 两者正交：[`TrScopeHost`] 回答「把任务投到哪条队列」，`TrTime` 回答「怎么等、
 //! 现在几点」。listener 两者都要，因此
 //! [`TrListenerConfig::Rt`](crate::config::TrListenerConfig::Rt) 同时约束它们。
 
 use abs_art::TrLocalScope;
-use smux_v1::{
+use smux_core::{
     time::TrTime,
     x_deps::abs_art,
 };

@@ -62,7 +62,7 @@
 use core::{
     alloc::AllocatorClone,
     future::poll_fn,
-    sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     task::{Context, Poll},
 };
 
@@ -1126,33 +1126,33 @@ pub(crate) enum DockBinding_ {
     Channel(ChannelState_),
 
     /// 一个 telegraph 端点的身份节点：内联**两个方向**的定容条目队列。
-    Telegraph(TgRec_),
+    Telegraph(TelegraphRecord_),
 
     /// 一个 listener 的身份节点：内联它的入向通知槽。
-    Listener(LsnRec_),
+    Listener(ListenerRecord_),
 }
 
 impl DockBinding_ {
     /// 取出 `Channel` 变体的载荷；不是该变体时返回 `None`（**只用于构造期校验**）。
     fn channel_(&self) -> Option<&ChannelState_> {
         match self {
-            DockBinding_::Channel(payload) => Option::Some(payload),
+            Self::Channel(payload) => Option::Some(payload),
             _ => Option::None,
         }
     }
 
     /// 取出 `Telegraph` 变体的载荷；不是该变体时返回 `None`（**只用于构造期校验**）。
-    fn telegraph_(&self) -> Option<&TgRec_> {
+    fn telegraph_(&self) -> Option<&TelegraphRecord_> {
         match self {
-            DockBinding_::Telegraph(payload) => Option::Some(payload),
+            Self::Telegraph(payload) => Option::Some(payload),
             _ => Option::None,
         }
     }
 
     /// 取出 `Listener` 变体的载荷；不是该变体时返回 `None`（**只用于构造期校验**）。
-    fn listener_(&self) -> Option<&LsnRec_> {
+    fn listener_(&self) -> Option<&ListenerRecord_> {
         match self {
-            DockBinding_::Listener(payload) => Option::Some(payload),
+            Self::Listener(payload) => Option::Some(payload),
             _ => Option::None,
         }
     }
@@ -1384,12 +1384,12 @@ fn unpack_entry_(packed: usize) -> (Dock, usize) {
 /// 「应用 → 复用循环」，接收方向是「解复用循环 → 应用」。环本身不承担这条通知——
 /// 应用侧读走的字节数由队列项决定，而不是由环的可读量决定。
 #[derive(Debug, Default)]
-pub(crate) struct TgRec_ {
+pub(crate) struct TelegraphRecord_ {
     /// `Telegraph` 已被丢弃：main 据此释放 telegraph 身份（P4 的 Drop 位化）。
-    retired_: core::sync::atomic::AtomicBool,
+    retired_: AtomicBool,
 
     /// 应用丢弃了**发送半边**：写循环据此摘掉本地 tg 表项（位化替代 `TgTxClosed` 事件）。
-    tx_closed_: core::sync::atomic::AtomicBool,
+    tx_closed_: AtomicBool,
 
     /// **发送**方向：已提交、待成帧发出的条目 `(目的 dock, 长度)`
     /// （应用入队、复用循环出队）。
@@ -1408,7 +1408,7 @@ pub(crate) struct TgRec_ {
     in_: TgLenQueue_,
 }
 
-impl TgRec_ {
+impl TelegraphRecord_ {
     /// 标记 telegraph 端点已被丢弃。
     pub(crate) fn set_retired_(&self) {
         self.retired_
@@ -1435,7 +1435,7 @@ impl TgRec_ {
 
     /// 空载荷（登记 telegraph 身份时建立）。
     pub(crate) fn new_() -> Self {
-        TgRec_ {
+        TelegraphRecord_ {
             retired_: core::sync::atomic::AtomicBool::new(false),
             tx_closed_: core::sync::atomic::AtomicBool::new(false),
             out_: TgLenQueue_::new_(),
@@ -1460,20 +1460,20 @@ impl TgRec_ {
 /// **全局**分配）：通知语义完全一样是「可能有入向事件」的持久提示，而等待者只有一个
 /// （`ChannelListener` 是 `!Clone`、`income_async` 取 `&mut self`）。
 #[derive(Debug)]
-pub(crate) struct LsnRec_ {
+pub(crate) struct ListenerRecord_ {
     /// 「本 dock 上可能有入向事件」的持久通知（协议见 [`NotifySlot_`]）。
     notify_: NotifySlot_,
 
     /// `ChannelListener` 已被丢弃：main 据此释放 listener 身份（P4 的 Drop 位化）。
-    retired_: core::sync::atomic::AtomicBool,
+    retired_: AtomicBool,
 }
 
-impl LsnRec_ {
+impl ListenerRecord_ {
     /// 空载荷（注册 listener 身份时建立）。
     pub(crate) fn new_() -> Self {
-        LsnRec_ {
+        ListenerRecord_ {
             notify_: NotifySlot_::new_(),
-            retired_: core::sync::atomic::AtomicBool::new(false),
+            retired_: AtomicBool::new(false),
         }
     }
 
@@ -1536,10 +1536,10 @@ where
 pub(crate) type ChannelOwner_<A> = DockHandle_<ChannelState_, A>;
 
 /// 一个 **telegraph 端点**身份的句柄。
-pub(crate) type TgOwner_<A> = DockHandle_<TgRec_, A>;
+pub(crate) type TelegraphOwner_<A> = DockHandle_<TelegraphRecord_, A>;
 
 /// 一个 **listener** 身份的句柄。
-pub(crate) type LsnOwner_<A> = DockHandle_<LsnRec_, A>;
+pub(crate) type LsnOwner_<A> = DockHandle_<ListenerRecord_, A>;
 
 impl<T, A> Clone for DockHandle_<T, A>
 where
@@ -1649,18 +1649,18 @@ where
     A: AllocatorClone,
 {
     handle_from_node_(
-        Shared::new(DockBinding_::Listener(LsnRec_::new_()), alloc),
+        Shared::new(DockBinding_::Listener(ListenerRecord_::new_()), alloc),
         DockBinding_::listener_,
     )
 }
 
 /// 建立一条 telegraph 端点身份的共享节点（登记身份时调用）。
-pub(crate) fn new_telegraph_owner_<A>(alloc: A) -> TgOwner_<A>
+pub(crate) fn new_telegraph_owner_<A>(alloc: A) -> TelegraphOwner_<A>
 where
     A: AllocatorClone,
 {
     handle_from_node_(
-        Shared::new(DockBinding_::Telegraph(TgRec_::new_()), alloc),
+        Shared::new(DockBinding_::Telegraph(TelegraphRecord_::new_()), alloc),
         DockBinding_::telegraph_,
     )
 }

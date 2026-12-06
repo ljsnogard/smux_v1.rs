@@ -36,7 +36,7 @@ use buffex::{
 use abs_smux::conn::{TrChannelListener, TrConnection, TrDockBinding};
 use abs_art_facade::Runtime;
 use futures::future::{Either, select};
-use smux_v1::{
+use smux_core::{
     connection::Dock,
     handshake::opts::BasicOpts,
     single_runtime_test_,

@@ -21,7 +21,7 @@ use abs_smux::{
     chan::TrChannelHalf,
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
-use smux_v1::{
+use smux_core::{
     connection::Dock,
     handshake::opts::BasicOpts,
 };

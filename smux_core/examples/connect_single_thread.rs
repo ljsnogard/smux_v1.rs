@@ -31,6 +31,7 @@
 //! 而 `MuxConnection` 那一半代码一行都不用动。
 
 use core::mem::MaybeUninit;
+use std::alloc::Global;
 
 use abs_art::TrLocalScope;
 use abs_smux::{
@@ -38,7 +39,7 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
 use mm_ptr::{Owned, x_deps::abs_mm::CoreAlloc};
-use smux_v1::{
+use smux_core::{
     connection::{
         BufferedRx, BufferedTx, DefaultConnCfg, Dock, MuxChanBuffOwnedBy, MuxConnection,
         new_buffered_channel,
@@ -56,6 +57,9 @@ type Cfg = DefaultConnCfg<BufferedTx, BufferedRx, NoMetrics, DefaultPolicy, abs_
 /// 一端的连接对象。
 type Conn = MuxConnection<Cfg>;
 
+/// 示例统一的错误类型：`?` 经 `mm_ptr` 的 `From<E>` 把具体错误装箱成错误对象。
+type Error_ = Owned<dyn core::error::Error + Send + Sync + 'static, Global>;
+
 /// 传输环 / 帧暂存环的容量（只在吞吐上有意义，取多大都不影响正确性）。
 const K_RING_CAP: usize = 64usize * 1024usize;
 /// 发起侧绑定的 dock（每条并发子流都需要一个**独有**的 local dock）。
@@ -67,7 +71,7 @@ const K_PAYLOAD: &[u8] = b"hello, smux_v1!";
 
 /// 缺省后端即 **compio**（bridge 的 `default-backend-compio`），因此本示例不需要任何 feature。
 #[compio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Error_> {
     // ① 运行时值：必须在运行时上下文内取得（`#[compio::main]` 提供了它）。
     //    它由 `abs_art-bridge` 的裸名解析到**当前编译里那个唯一的后端**。
     let rt = abs_art_facade::Runtime::current();
@@ -109,7 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // 因此两个半边把连接**交回**这里保管，而不是在函数返回时丢掉。
             let (conn_a, conn_b) = (sent?, received?);
             drop((conn_a, conn_b));
-            Ok::<(), Box<dyn std::error::Error>>(())
+            Ok::<(), Error_>(())
         })
         .await?;
 
@@ -121,7 +125,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// **发起侧**：绑一个自己的 dock，向对端监听的 dock 开一条子流，写满载荷后半关闭。
-async fn send_(conn: Conn) -> Result<Conn, Box<dyn std::error::Error>> {
+async fn send_(conn: Conn) -> Result<Conn, Error_> {
     let mut binding = conn.bind_async(Dock::new(K_DOCK_A)).await?;
     let invitation: &[u8] = b"Hi, SMUX!";
     let mut handle = binding
@@ -140,7 +144,7 @@ async fn send_(conn: Conn) -> Result<Conn, Box<dyn std::error::Error>> {
 }
 
 /// **被动侧**：在本地 dock 上监听，accept 第一条入向子流，读到 EOF 前逐字节比对。
-async fn recv_(conn: Conn) -> Result<Conn, Box<dyn std::error::Error>> {
+async fn recv_(conn: Conn) -> Result<Conn, Error_> {
     let mut listener = conn
         .bind_async(Dock::new(K_DOCK_B))
         .await?

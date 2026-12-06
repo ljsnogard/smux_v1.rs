@@ -10,9 +10,9 @@
 //! # 为什么直接用内置的 `DebugMetrics`
 //!
 //! `TrConnCfg::Metrics` 是一个**关联类型**，因此「sink 存在哪」由配置实现决定。
-//! 内置的 [`DebugMetrics`] 是 `Arc` 包住的一份**独立计数**、`Clone + Default`，
+//! 内置的 [`DebugMetrics`] 是 `Shared` 包住的一份**独立计数**、`Clone + Default`，
 //! 因此配置只要把关联类型指向它、在结构体里放一份句柄、`metrics()` 把它借出去即可
-//! ——**零静态存储、也不需要 mux 参与**（见 [`smux_v1::metrics`] 模块文档 §3）。
+//! ——**零静态存储、也不需要 mux 参与**（见 [`smux_core::metrics`] 模块文档 §3）。
 //!
 //! 本文件**只有一个测试函数**：A / B 两侧共享同一份计数（经 `shared_sink_()` 取），
 //! 多一个用例就会互相污染。
@@ -42,7 +42,7 @@ use buffex::x_deps::abs_buff::{
     TrBuffFlush, TrBuffRead, TrBuffWrite,
     buffer::{TrProducerState, TrConsumerState},
 };
-use smux_v1::{
+use smux_core::{
     connection::{Dock, TrConnCfg},
     flow_ctrl::DefaultPolicy,
     metrics::{DebugMetrics, DebugSnapshot, TrMetricsSink},
@@ -61,8 +61,8 @@ use common::{
 /// 编译期断言：内置采集器满足 `DefaultConnCfg` 构造器对 `M` 的要求
 /// （`TrMetricsSink + Clone + Default`）。
 ///
-/// 它把「`M` 参数真的可用」钉住——`DebugMetrics` 是 `Arc` 包住的一份独立计数，
-/// 因此 `Clone` 与 `Default` 都成立（见 [`smux_v1::metrics`] 模块文档）。
+/// 它把「`M` 参数真的可用」钉住——`DebugMetrics` 是 `Shared` 包住的一份独立计数，
+/// 因此 `Clone` 与 `Default` 都成立（见 [`smux_core::metrics`] 模块文档）。
 const _: fn() = || {
     fn assert_usable_as_m_<M: TrMetricsSink + Clone + Default>() {}
     assert_usable_as_m_::<DebugMetrics>();
@@ -86,7 +86,7 @@ fn shared_sink_() -> DebugMetrics {
 fn kind_table_(snap: &DebugSnapshot) -> String {
     use core::fmt::Write as _;
 
-    use smux_v1::connection::FrameKind;
+    use smux_core::connection::FrameKind;
 
     let kinds = [
         FrameKind::Open,
@@ -161,7 +161,7 @@ where
     RT: TrSmokeRt,
 {
     type Rt = RT;
-    type AllocCfg<'a> = smux_v1::connection::SingleConnAllocCfg;
+    type AllocCfg<'a> = smux_core::connection::SingleConnAllocCfg;
     type Policy = DefaultPolicy;
     type ConnTx = W;
     type ConnRx = R;
@@ -174,7 +174,7 @@ where
     }
 
     fn alloc_cfg(&self) -> Self::AllocCfg<'static> {
-        smux_v1::connection::SingleConnAllocCfg::default()
+        smux_core::connection::SingleConnAllocCfg::default()
     }
 
     fn policy(&self) -> &Self::Policy {

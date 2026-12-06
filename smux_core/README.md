@@ -100,12 +100,12 @@ rx.read_exact(&mut buf).await?; // 对端 drop(tx) 之后就到这里
 显式传进配置即可——`MuxConnection` 依然只有一个类型参数，后端的选择落在配置的类型上：
 
 ```rust,ignore
-use smux_v1::connection::{DefaultConnCfg, MuxConnection, TrConnCfg};
-use smux_v1::flow_ctrl::DefaultPolicy;
-use smux_v1::metrics::NoMetrics;
+use smux_core::connection::{DefaultConnCfg, MuxConnection, TrConnCfg};
+use smux_core::flow_ctrl::DefaultPolicy;
+use smux_core::metrics::NoMetrics;
 
 // 用自己的运行时值类型（这里用 bridge 的具名别名指到 tokio）。
-type Rt = smux_v1::x_deps::abs_art_bridge::TokioRuntime;
+type Rt = smux_core::x_deps::abs_art_bridge::TokioRuntime;
 // 泛型参数顺序是 <W, R, M, P, Rt>：M 是 metrics 接收方，不上报就填 NoMetrics。
 type Cfg = DefaultConnCfg<Tx, Rx, NoMetrics, DefaultPolicy, Rt>;
 

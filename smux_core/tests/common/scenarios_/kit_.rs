@@ -9,7 +9,7 @@ use abs_smux::{
     conf::TrMuxConfig,
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
-use smux_v1::connection::{Dock, MuxConnection, TrConnCfg};
+use smux_core::connection::{Dock, MuxConnection, TrConnCfg};
 
 use crate::common::{
     AcceptAsyncClosureExt,

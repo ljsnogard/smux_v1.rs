@@ -41,7 +41,7 @@ async fn smoke_socket_compio_() {
     #[cfg(feature = "test-loop-probe")]
     eprintln!(
         "[event-probe] smoke_socket(1024 channels): {:?}",
-        smux_v1::connection::loop_probe_::event_probe_snapshot_()
+        smux_core::connection::loop_probe_::event_probe_snapshot_()
     );
 }
 

@@ -6,10 +6,10 @@
 //!
 //! 一次连接建立是两段（见 `smux_v1` 的 `connection::connect_` 模块文档）：
 //!
-//! 1. **握手**：[`HandshakeAgent`](smux_v1::handshake::agent::HandshakeAgent) 在一条
+//! 1. **握手**：[`HandshakeAgent`](smux_core::handshake::agent::HandshakeAgent) 在一条
 //!    已建立的字节流上往返几个帧，协商出连接规格；
 //! 2. **建连接**：把协商结果与两条半边交给
-//!    [`MuxConnection::new`](smux_v1::connection::MuxConnection::new)。
+//!    [`MuxConnection::new`](smux_core::connection::MuxConnection::new)。
 //!
 //! 服务端要把这两段对**每一条**连入的连接都跑一遍，还要处理「这条连接根本不是 smux
 //! 客户端」的情况。本 crate 就是把这件事收成一个对象：给它一个监听套接字、一份预存的
@@ -54,7 +54,7 @@
 //!    帧暂存缓冲从哪来；
 //! 2. [`TrNegotiatorFactory`](crate::config::TrNegotiatorFactory)：拿到对端条件时由谁
 //!    裁决（`smux_v1` 已经给了
-//!    [`AcceptAllEntries`](smux_v1::handshake::agent::AcceptAllEntries) 这个「接受一切」
+//!    [`AcceptAllEntries`](smux_core::handshake::agent::AcceptAllEntries) 这个「接受一切」
 //!    的实现，可以直接拿来用）；
 //! 3. 选一个 [`TrInbound`](crate::config::TrInbound)：多半直接用 [`runtime`] 里现成的。
 
@@ -78,7 +78,7 @@ pub use error_::SmuxListenerError;
 pub mod x_deps {
     pub use abs_async_iter;
     pub use futures;
-    pub use smux_v1;
+    pub use smux_core;
 
-    pub use smux_v1::x_deps::{abs_art, abs_buff, abs_cancel, abs_mm, abs_smux, buffex};
+    pub use smux_core::x_deps::{abs_art, abs_buff, abs_cancel, abs_mm, abs_smux, buffex};
 }

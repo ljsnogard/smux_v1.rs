@@ -8,7 +8,7 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
     dock::TrDock,
 };
-use smux_v1::connection::{BindError, Dock, HandleError};
+use smux_core::connection::{BindError, Dock, HandleError};
 
 use crate::common::{
     AcceptAsyncClosureExt,

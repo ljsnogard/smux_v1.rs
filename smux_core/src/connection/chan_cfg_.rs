@@ -11,7 +11,7 @@
 
 use core::{alloc::AllocatorClone, marker::PhantomData};
 
-use mpmc_chan::{TrConfig, WaitSlab4K};
+use mpmc_chan::{self, WaitSlab4K};
 
 /// 会话内通道的 `mpmc_chan` 调教：连接分配器 + 4 KiB 等待 chunk。
 ///
@@ -20,7 +20,7 @@ pub(crate) struct MpmcChanCfg_<A>(PhantomData<A>)
 where
     A: AllocatorClone + Send + Sync;
 
-impl<A> TrConfig for MpmcChanCfg_<A>
+impl<A> mpmc_chan::TrConfig for MpmcChanCfg_<A>
 where
     A: AllocatorClone + Send + Sync,
 {

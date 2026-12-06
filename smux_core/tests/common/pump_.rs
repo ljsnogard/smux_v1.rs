@@ -29,10 +29,10 @@ use crate::common::SmokeBuff;
 pub fn make_passive_ring_(
     capacity: usize,
 ) -> (
-    smux_v1::connection::BufferedTx,
-    smux_v1::connection::BufferedRx,
+    smux_core::connection::BufferedTx,
+    smux_core::connection::BufferedRx,
 ) {
-    smux_v1::connection::new_buffered_channel(SmokeBuff::new_uninit_slice(capacity, CoreAlloc))
+    smux_core::connection::new_buffered_channel(SmokeBuff::new_uninit_slice(capacity, CoreAlloc))
         .expect("环容量应当落在 buffex 允许的区间内")
 }
 

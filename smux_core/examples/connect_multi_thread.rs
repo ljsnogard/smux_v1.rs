@@ -43,7 +43,7 @@ use abs_smux::{
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
 use mm_ptr::{Owned, x_deps::abs_mm::CoreAlloc};
-use smux_v1::{
+use smux_core::{
     connection::{
         BufferedRx, BufferedTx, CurrentConnCfg, Dock, MuxChanBuffOwnedBy, MuxConnection,
         new_buffered_channel,

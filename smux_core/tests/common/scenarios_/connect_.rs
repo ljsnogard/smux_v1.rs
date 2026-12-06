@@ -5,7 +5,7 @@ use buffex::x_deps::abs_buff::{
     buffer::{TrConsumerState, TrProducerState},
 };
 use mm_ptr::x_deps::abs_mm::CoreAlloc;
-use smux_v1::{
+use smux_core::{
     connection::{MuxConnection, TrConnCfg},
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},

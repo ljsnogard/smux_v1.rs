@@ -28,11 +28,12 @@
 //! 再并发完成收发与半关闭。
 
 use buffex::x_deps::abs_buff::{TrBuffRead, TrBuffWrite};
+use mm_ptr::{Owned, x_deps::abs_mm::CoreAlloc};
 use abs_smux::{
     chan::TrChannelHalf,
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
-use smux_v1::{
+use smux_core::{
     connection::{BufferedRx, BufferedTx, CurrentConnCfg, Dock, MuxConnection},
     flow_ctrl::DefaultPolicy,
     handshake::{
@@ -104,11 +105,11 @@ where
             K_CROSS_THREAD_WATCHDOG
         );
     };
-    // 两侧各自装箱：`select!` 要求 `Unpin + FusedFuture`，而 `async` 块两者都不是。
-    // 测试场景里这点装箱开销无关紧要。
+    // 两侧各自堆分配并 pin 住：`select!` 要求 `Unpin + FusedFuture`，而 `async`
+    // 块两者都不是。`Pin<Owned<F>>` 通过 core 的 `Pin` blanket 实现 `Future`。
     futures::select! {
-        _ = Box::pin(fut).fuse() => {},
-        _ = Box::pin(watchdog).fuse() => {},
+        _ = Owned::pin(fut, CoreAlloc::new()).fuse() => {},
+        _ = Owned::pin(watchdog, CoreAlloc::new()).fuse() => {},
     }
 }
 

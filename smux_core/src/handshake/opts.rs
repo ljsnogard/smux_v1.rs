@@ -55,7 +55,7 @@ pub struct HandshakeOpts {
 /// 直接使用协议缺省值：
 ///
 /// ```
-/// use smux_v1::handshake::opts::BasicOpts;
+/// use smux_core::handshake::opts::BasicOpts;
 ///
 /// assert_eq!(BasicOpts::default().max_packet_size, 4096usize);
 /// ```

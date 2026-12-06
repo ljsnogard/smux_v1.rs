@@ -17,18 +17,18 @@
 //! - `Abandoned` 由等待 future 的 `Drop` 置上（取消 / 放弃）：`main_loop` 仍会完成
 //!   协议动作，只是 `set_` 发现没人要就丢弃结果——**不能**因为没人等就跳过回帧。
 //!
-//! # 分配：连接级 arena 里的单层 `alloc::sync::Arc`
+//! # 分配：连接级 arena 里的单层 `mm_ptr::Shared`
 //!
 //! 完成源本体 `TcsInner_<T>` 放在**每连接一个**的连接级 bump arena
-//! （[`ConnArena_`]）里，句柄是**单层** [`Arc<TcsInner_<T>, ConnArena_<C>>`]（`alloc::sync`）
+//! （[`ConnArena_`]）里，句柄是**单层** [`Shared<TcsInner_<T>, ConnArena_<C>>`]
 //! （别名 [`TcsOf_`]）：
 //!
-//! - `Arc::try_new_in(value, arena.clone())` 把 `ArcInner` 控制块与数据一起分在
+//! - `Shared::try_new(value, arena.clone())` 把 `SharedInner` 控制块与数据一起分在
 //!   arena 里（`Tcs_::new_` 因此是**同步**的，返回 `Result<_, AllocError>`）；
-//! - `Arc` 句柄自带的 `alloc` 字段持一份 arena 克隆，**最后一个句柄 Drop 时**由 `Arc`
-//!   依次「析构数据 → 归还块 → 析构 alloc（arena 计数递减）」；连接关闭因此不需要
-//!   显式「关闭临时对象域」，也不会出现「域已清盘」这个运行期判空分支；
-//! - 每次访问直接解引用 `Arc`（不再有旧临时对象域方案的「视图借用」状态 CAS）。
+//! - `Shared` 句柄自带的 `alloc` 字段持一份 arena 克隆，**最后一个句柄 Drop 时**由
+//!   `Shared` 依次「析构数据 → 归还块 → 析构 alloc（arena 计数递减）」；连接关闭
+//!   因此不需要显式「关闭临时对象域」，也不会出现「域已清盘」这个运行期判空分支；
+//! - 每次访问直接解引用 `Shared`（不再有旧临时对象域方案的「视图借用」状态 CAS）。
 //!
 //! 设计定稿见 GitHub issue `ljsnogard/smux_v1.rs#1`（方案 A″）。
 //!
@@ -46,7 +46,7 @@ use core::{
 };
 
 use abs_sync::may_break::TrMayBreak;
-use alloc::sync::Arc;
+use mm_ptr::Shared;
 use atomic_sync::mutex::preemptive::SpinningMutexOwned;
 
 use crate::{
@@ -56,22 +56,22 @@ use crate::{
 
 /// 一次请求的完成源。
 ///
-/// 句柄可克隆：调用方持一份等待，`main_loop` 持一份 `set_`。克隆只增加 `Arc` 的
+/// 句柄可克隆：调用方持一份等待，`main_loop` 持一份 `set_`。克隆只增加 `Shared` 的
 /// 强引用计数，不复制结果。
 ///
 /// 类型参数 `C` 是连接分配器配置：它只用于定位连接级 arena 的类型（页来源分配器），
 /// 因此同一连接内所有完成源共享一个 arena。
 pub(crate) struct Tcs_<T, C: TrConnAllocCfg + 'static> {
-    /// 完成源本体（连接级 arena 里的 `Arc`，控制块与数据同块）。
+    /// 完成源本体（连接级 arena 里的 `Shared`，控制块与数据同块）。
     inner_: TcsOf_<T, C>,
 }
 
 impl<T, C: TrConnAllocCfg + 'static> Clone for Tcs_<T, C> {
     fn clone(&self) -> Self {
         Tcs_ {
-            // 即 `Arc::clone`：强引用计数 +1，并克隆一份 arena 句柄进新句柄的
+            // 即 `Shared::clone`：强引用计数 +1，并克隆一份 arena 句柄进新句柄的
             // `alloc` 字段（两次原子操作）。
-            inner_: Arc::clone(&self.inner_),
+            inner_: Shared::clone(&self.inner_),
         }
     }
 }
@@ -86,7 +86,7 @@ impl<T, C: TrConnAllocCfg + 'static> fmt::Debug for Tcs_<T, C> {
 
 /// 共享的完成源内容。
 ///
-/// 由 [`TcsOf_`] 以 `Arc` 承载；本类型只被 `connection::arena_` 的类型别名与
+/// 由 [`TcsOf_`] 以 `Shared` 承载；本类型只被 `connection::arena_` 的类型别名与
 /// `tcs_` 自己引用，定义成 `pub(crate)` 是为了让别名能写出来。
 pub(crate) struct TcsInner_<T> {
     /// 结果状态。
@@ -114,20 +114,20 @@ enum TcsState_<T> {
 impl<T, C: TrConnAllocCfg + 'static> Tcs_<T, C> {
     /// 在连接级 arena 里建一个尚未完成的完成源（**同步**分配）。
     ///
-    /// [`Arc::try_new_in`] 把 `TcsInner_` 与 `ArcInner` 控制块一起分在 `arena` 里，
-    /// 因此句柄自身就保活 arena。
+    /// [`Shared::try_new`] 把 `TcsInner_` 与 `SharedInner` 控制块一起分在 `arena`
+    /// 里，因此句柄自身就保活 arena。
     ///
     /// # Errors
     ///
     /// arena 无法满足「控制块 + 数据」的布局时返回 [`AllocError`]（等价于 OOM /
     /// 页耗尽）。调用方沿用自己的业务错误映射。
     pub(crate) fn new_(arena: &ConnArena_<C>) -> Result<Self, AllocError> {
-        let inner_ = Arc::try_new_in(
+        let inner_ = Shared::try_new(
             TcsInner_ {
                 state_: SpinningMutexOwned::new_owned(TcsState_::Pending),
                 waker_: SpinningMutexOwned::new_owned(Option::None),
             },
-            // `A = BumpListAlloc<…>`：`ArcInner` 控制块也分在同一个 arena 里。
+            // `A = BumpListAlloc<…>`：`SharedInner` 控制块也分在同一个 arena 里。
             arena.clone(),
         )?;
         Result::Ok(Tcs_ { inner_ })
@@ -316,6 +316,7 @@ impl<T, C: TrConnAllocCfg + 'static> Drop for TcsAbandonGuard_<'_, T, C> {
 
 #[cfg(test)]
 mod tests_ {
+    use alloc::alloc::Global;
     use std::{
         sync::{
             Arc,
@@ -414,7 +415,7 @@ mod tests_ {
     #[test]
     fn tcs_abandon_drops_late_value_() {
         struct DropProbe_ {
-            count_: Arc<AtomicUsize>,
+            count_: Shared<AtomicUsize, Global>,
         }
         impl Drop for DropProbe_ {
             fn drop(&mut self) {
@@ -422,7 +423,7 @@ mod tests_ {
             }
         }
 
-        let count = Arc::new(AtomicUsize::new(0usize));
+        let count = Shared::new(AtomicUsize::new(0usize), Global);
         let arena = new_test_arena_::<TestCfg_>();
         let tcs = new_tcs_::<DropProbe_>(&arena);
         tcs.abandon_();
@@ -498,12 +499,12 @@ mod tests_ {
         ));
     }
 
-    /// 测试 `Tcs_` 在外部 arena 句柄析构后仍然可用：`Arc` 的 `alloc` 字段保活 arena。
+    /// 测试 `Tcs_` 在外部 arena 句柄析构后仍然可用：`Shared` 的 `alloc` 字段保活 arena。
     /// - 手段：建 arena 与完成源后 `drop(arena)`，再 `set_(21)` 并 poll。
     /// - 判断：`set_` 为真；poll 返回 `Ready(Some(21))`；过程不 panic、不 UAF。
     ///
     /// Test goal: a `Tcs_` keeps working after the outer arena handle is dropped: the
-    /// `Arc`'s `alloc` field keeps the arena alive.
+    /// `Shared`'s `alloc` field keeps the arena alive.
     /// Method: build an arena and a source, `drop(arena)`, then `set_(21)` and poll.
     /// Assertion: `set_` is true; poll is `Ready(Some(21))`; no panic and no UAF.
     #[test]

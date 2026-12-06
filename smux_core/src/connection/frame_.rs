@@ -82,6 +82,9 @@ use abs_smux::dock::TrDock;
 // 测试夹具用 `abs_buff` 的 `NonCancellableToken` 驱动解析器；非测试构建用不到。
 #[cfg(test)]
 use buffex::x_deps::abs_buff;
+// `encode_header_into_` 是测试专用入口，测试经 `alloc` 取 `Vec`。
+#[cfg(test)]
+use alloc::vec::Vec;
 
 use crate::{
     connection::{Dock, MuxError},

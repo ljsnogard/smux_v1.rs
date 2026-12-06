@@ -23,7 +23,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use smux_v1::{
+use smux_core::{
     connection::{Dock, FrameKind, MuxError},
     metrics::{
         ChannelCloseReason, ConnCloseReason, DebugMetrics, DebugSnapshot, FrameDir, K_KIND_SLOTS,

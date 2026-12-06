@@ -55,8 +55,8 @@
 //! # 写权为什么必须覆盖 park：SPSC 契约的等待槽
 //!
 //! `buffex::ring` 的等待协议**每个方向只有一个单值信箱**：环内部各存一份
-//! [`Producer`](smux_v1::x_deps::buffex::ring::Producer) /
-//! [`Consumer`](smux_v1::x_deps::buffex::ring::Consumer)，登记落在它上面。因此：
+//! [`Producer`](smux_core::x_deps::buffex::ring::Producer) /
+//! [`Consumer`](smux_core::x_deps::buffex::ring::Consumer)，登记落在它上面。因此：
 //!
 //! - **写侧的 park 必须在写权之内**：否则多个生产者会同时往同一个信箱登记，先登记的
 //!   waker 会被后来的覆盖；更糟的是消费者推进读位置时是在**环内部那一份** `Producer` 上
@@ -77,7 +77,7 @@
 //! - 消费者：`RingReader::read_async`（等数据）。
 //!
 //! 两者的等待体都实现了
-//! [`TrMayCancel`](smux_v1::x_deps::abs_cancel::TrMayCancel)，因此取消令牌直接透传——
+//! [`TrMayCancel`](smux_core::x_deps::abs_cancel::TrMayCancel)，因此取消令牌直接透传——
 //! listener 被关闭时卡的正是这两处等待，它们必须能被取消。
 
 use alloc::sync::Arc;
@@ -90,7 +90,7 @@ use abs_sync::async_rwlock::TrAsyncRwLock;
 use atomic_sync::rwlock::cooperative::CooperativeRwLockOwned;
 use buffex::ring::{ConsumerError, Ring, RingReader, RingWriter};
 use mm_ptr::Owned;
-use smux_v1::x_deps::{
+use smux_core::x_deps::{
     abs_buff, abs_cancel, abs_mm, abs_sync, atomic_sync, buffex, mm_ptr,
 };
 

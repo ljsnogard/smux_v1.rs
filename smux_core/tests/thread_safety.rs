@@ -82,23 +82,29 @@ mod common;
 /// 本文件用到的连接配置别名：两侧同构的冒烟策略（传输类型由 [`common::connect_pair_`]
 /// 的类型参数推断，这里只固定「配置」这一层，便于给连接类型起名）。
 type SmokeCfg_ = common::SmokeMuxConfig<
-    smux_v1::connection::BufferedTx,
-    smux_v1::connection::BufferedRx,
+    smux_core::connection::BufferedTx,
+    smux_core::connection::BufferedRx,
     common::DefaultRt,
 >;
 
 /// 本文件使用的连接类型：**tokio** 运行时值（`Send + Sync` 的 `Handle` 把手）。
-type Conn_ = smux_v1::connection::MuxConnection<SmokeCfg_>;
+type Conn_ = smux_core::connection::MuxConnection<SmokeCfg_>;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::{
+    alloc::Global,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
 };
 
 use abs_art::TrLocalScope;
 use abs_smux::conn::{TrConnection, TrDockBinding};
-use smux_v1::connection::{BindError, Dock};
+use mm_ptr::Shared;
+use smux_core::connection::{BindError, Dock};
+
+/// 测试用的共享句柄构造：把 `Shared::new(.., Global)` 收成一个短名。
+fn shared_<T>(value: T) -> Shared<T, Global> {
+    Shared::new(value, Global)
+}
 
 /// 竞争轮数：每轮换一个 dock，避免上一轮的结果影响下一轮。
 ///
@@ -257,17 +263,17 @@ fn mux_bind_cross_thread_is_exclusive_tokio_() {
 
                 for round in 0..K_RACE_ROUNDS {
                     let dock = Dock::new(K_FIRST_DOCK + round as u32);
-                    let ready = Arc::new([AtomicBool::new(false), AtomicBool::new(false)]);
-                    let start = Arc::new(AtomicBool::new(false));
-                    let done = Arc::new([AtomicBool::new(false), AtomicBool::new(false)]);
+                    let ready = shared_([AtomicBool::new(false), AtomicBool::new(false)]);
+                    let start = shared_(AtomicBool::new(false));
+                    let done = shared_([AtomicBool::new(false), AtomicBool::new(false)]);
                     let mut handles = Vec::with_capacity(2usize);
                     let mut results = Vec::with_capacity(2usize);
 
                     for idx in 0..2usize {
                         let conn = conn_a.clone();
-                        let ready = Arc::clone(&ready);
-                        let start = Arc::clone(&start);
-                        let done = Arc::clone(&done);
+                        let ready = Shared::clone(&ready);
+                        let start = Shared::clone(&start);
+                        let done = Shared::clone(&done);
                         let (outcome_tx, outcome_rx) = futures::channel::oneshot::channel();
                         results.push(outcome_rx);
                         handles.push(std::thread::spawn(move || {
@@ -368,16 +374,16 @@ fn mux_rebind_after_cross_thread_drop_tokio_() {
                 .await;
 
                 let dock = Dock::new(K_FIRST_DOCK);
-                let bound = Arc::new(AtomicBool::new(false));
-                let release = Arc::new(AtomicBool::new(false));
-                let dropped = Arc::new(AtomicBool::new(false));
+                let bound = shared_(AtomicBool::new(false));
+                let release = shared_(AtomicBool::new(false));
+                let dropped = shared_(AtomicBool::new(false));
 
                 let (exited_tx, exited_rx) = futures::channel::oneshot::channel::<()>();
                 let holder = {
                     let conn = conn_a.clone();
-                    let bound = Arc::clone(&bound);
-                    let release = Arc::clone(&release);
-                    let dropped = Arc::clone(&dropped);
+                    let bound = Shared::clone(&bound);
+                    let release = Shared::clone(&release);
+                    let dropped = Shared::clone(&dropped);
                     std::thread::spawn(move || {
                         let rt = new_tokio_rt_();
                         let binding = rt
@@ -462,17 +468,17 @@ fn mux_auto_dock_allocation_is_atomic_tokio_() {
                 .await;
 
                 for round in 0..K_RACE_ROUNDS {
-                    let ready = Arc::new([AtomicBool::new(false), AtomicBool::new(false)]);
-                    let start = Arc::new(AtomicBool::new(false));
-                    let done = Arc::new([AtomicBool::new(false), AtomicBool::new(false)]);
+                    let ready = shared_([AtomicBool::new(false), AtomicBool::new(false)]);
+                    let start = shared_(AtomicBool::new(false));
+                    let done = shared_([AtomicBool::new(false), AtomicBool::new(false)]);
                     let mut handles = Vec::with_capacity(2usize);
                     let mut results = Vec::with_capacity(2usize);
 
                     for idx in 0..2usize {
                         let conn = conn_a.clone();
-                        let ready = Arc::clone(&ready);
-                        let start = Arc::clone(&start);
-                        let done = Arc::clone(&done);
+                        let ready = Shared::clone(&ready);
+                        let start = Shared::clone(&start);
+                        let done = Shared::clone(&done);
                         let (outcome_tx, outcome_rx) = futures::channel::oneshot::channel();
                         results.push(outcome_rx);
                         handles.push(std::thread::spawn(move || {

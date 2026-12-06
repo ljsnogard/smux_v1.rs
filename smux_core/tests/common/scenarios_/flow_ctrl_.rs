@@ -9,7 +9,7 @@ use abs_smux::{
     chan::TrChannelHalf,
     conn::{TrChannelListener, TrConnection, TrDockBinding},
 };
-use smux_v1::connection::Dock;
+use smux_core::connection::Dock;
 use core::cell::Cell;
 use std::rc::Rc;
 

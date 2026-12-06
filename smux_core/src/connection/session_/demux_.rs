@@ -8,6 +8,7 @@ use mm_ptr::Owned;
 
 use crate::{
     connection::{
+        self as conn,
         FrameKind, MuxError, TrConnCfg, flags,
         frame_::{K_MAX_FRAME_HEADER, encode_header_},
         frame_parser_,
@@ -81,17 +82,17 @@ where
     C: TrConnCfg,
 {
     /// 本地读表：dock 对 → 该子流接收环的**写端**（本循环持有）。
-    table: ReadTable_<crate::connection::ConnAllocCfg_<C>>,
+    table: ReadTable_<conn::ConnAllocCfg_<C>>,
 
     /// 连接共享面（上报关闭与读时钟用）。
-    shared: &'a MuxShared_<C>,
+    mux_shared: &'a MuxShared_<C>,
 }
 
 impl<C> core::ops::Deref for DemuxLocalGuard_<'_, C>
 where
     C: TrConnCfg,
 {
-    type Target = ReadTable_<crate::connection::ConnAllocCfg_<C>>;
+    type Target = ReadTable_<conn::ConnAllocCfg_<C>>;
 
     fn deref(&self) -> &Self::Target {
         &self.table
@@ -112,23 +113,23 @@ where
     C: TrConnCfg,
 {
     fn drop(&mut self) {
-        let failed = self.shared.reg_.fail_kind_();
-        let now_millis = self.shared.conn_clock_().now_millis_();
+        let failed = self.mux_shared.reg_.fail_kind_();
+        let now_millis = self.mux_shared.conn_clock_().now_millis_();
         for (pair, entry) in self.table.iter_mut() {
             // 显式关掉生产端：把「接收环为空而 park 的读者」唤醒（拿到 `Closing`）。
             entry.writer_.close();
             if failed.is_some() {
-                report_conn_failed_::<C>(self.shared, &entry.owner_, pair.0, pair.1, now_millis);
+                report_conn_failed_::<C>(self.mux_shared, &entry.owner_, pair.0, pair.1, now_millis);
             }
         }
         // `Attach` inbox 里还没取走的环半部：显式关闭，别让应用侧永久 park。
-        while let Option::Some(attach) = self.shared.reg_.take_read_attach_() {
+        while let Option::Some(attach) = self.mux_shared.reg_.take_read_attach_() {
             match attach {
                 ReadAttach_::Channel { mut writer_, .. }
                 | ReadAttach_::Telegraph { mut writer_, .. } => writer_.close(),
             }
         }
-        self.shared.reg_.close_read_inbox_();
+        self.mux_shared.reg_.close_read_inbox_();
     }
 }
 
@@ -145,11 +146,11 @@ pub(crate) async fn demux_loop_async_<C, K>(
 {
     // 表与事件队列都包进收尾守卫（与复用侧对称；理由见 `MuxLocalGuard_`）。
     let mut table: DemuxLocalGuard_<'_, C> = DemuxLocalGuard_ {
-        table: crate::connection::dock_index_::DockBPlusTree_::new_in(lock_or_exit_!(
+        table: conn::dock_index_::DockBPlusTree_::new_in(lock_or_exit_!(
             shared.reg_.local_table_alloc_(cancel.child_token())
         ))
         .expect("2 KiB B+ 树足以容纳一个 channel 表项"),
-        shared: &shared,
+        mux_shared: &shared,
     };
     // telegraph 的读表与 channel 分开持有：主循环在自查「哪些端点已被释放」时既要读
     // 它、又要（用同一个分配器）建一个临时集合，同处一个结构体会撞借用检查。
@@ -157,13 +158,13 @@ pub(crate) async fn demux_loop_async_<C, K>(
     // 包进守卫：循环退出时**显式关闭**每个接收环写端（`buffex` 的环半部被 drop 不会
     // 置位关闭标记，少了这一步应用侧正 park 的 `recv_async` 永远醒不过来）。
     let mut tg_table: TgReadGuard_<'_, C> = TgReadGuard_ {
-        table: crate::connection::dock_index_::DockBPlusTree_::new_in(alloc.clone())
+        table: conn::dock_index_::DockBPlusTree_::new_in(alloc.clone())
             .expect("2 KiB B+ 树足以容纳一个 telegraph 端点"),
         _use_shared_: core::marker::PhantomData,
     };
     // 自查用的临时集合：复用同一个（每轮先 `clear`）。用本地表分配器的 2 KiB B 树，
     // 不再落到全局 `BTreeSet`；它随循环退出一并归还。
-    let mut tg_live = crate::connection::dock_index_::DockSet_::new_in(alloc.clone())
+    let mut tg_live = conn::dock_index_::DockSet_::new_in(alloc.clone())
         .expect("2 KiB B 树足以容纳存活的 telegraph dock");
     // 「已消失」的 dock 列表：复用同一个 `Vec`，分配器同样取本地表分配器。
     let mut gone = alloc::vec::Vec::new_in(alloc);
@@ -171,7 +172,7 @@ pub(crate) async fn demux_loop_async_<C, K>(
     // 控制帧的暂存：只用于「帧头解析完成、载荷已经整块在环上」之后的取载荷。
     // 连接级环本身已经是暂存，因此这里只需要容纳**一帧**的最大载荷。走注入的结构
     // 分配器（`Owned<[u8], _>`，同步分配），整条连接只分配一次。
-    let Result::Ok(mut payload) = Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
+    let Result::Ok(mut payload) = Owned::<[u8], conn::ConnAlloc_<C>>::try_new_slice(
         shared.max_packet_size_,
         |_i, slot| {
             slot.write(0u8);
@@ -186,7 +187,7 @@ pub(crate) async fn demux_loop_async_<C, K>(
             return;
         }
         #[cfg(feature = "test-loop-probe")]
-        crate::connection::loop_probe_::demux_tick_();
+        conn::loop_probe_::demux_tick_();
         // 0.05 合并提示：身份释放只置位 + 唤醒，读循环按 `RELEASED` 位摘表。
         let read_hints = shared.reg_().take_read_hint_();
         if read_hints & HINT_R_RELEASE != 0u64 {
@@ -455,7 +456,7 @@ pub(crate) async fn demux_loop_async_<C, K>(
                 if entry.owner_.window_report_due_() {
                     shared
                         .control_()
-                        .raise_main_hint_(crate::connection::HINT_MAIN_WINDOW_DIRTY);
+                        .raise_main_hint_(conn::HINT_MAIN_WINDOW_DIRTY);
                 }
                 let wrote = race_cancel_(
                     &cancel,
@@ -659,7 +660,7 @@ where
     C: TrConnCfg,
 {
     /// telegraph 读表：`local_dock` → 接收环写端（本循环持有）。
-    table: TgReadTable_<crate::connection::ConnAllocCfg_<C>>,
+    table: TgReadTable_<conn::ConnAllocCfg_<C>>,
 
     /// 生命周期占位：守卫借在解复用循环的 `shared` 上（与 `table` 同寿命）。
     _use_shared_: core::marker::PhantomData<&'a MuxShared_<C>>,
@@ -669,7 +670,7 @@ impl<C> core::ops::Deref for TgReadGuard_<'_, C>
 where
     C: TrConnCfg,
 {
-    type Target = TgReadTable_<crate::connection::ConnAllocCfg_<C>>;
+    type Target = TgReadTable_<conn::ConnAllocCfg_<C>>;
 
     fn deref(&self) -> &Self::Target {
         &self.table

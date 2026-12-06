@@ -12,7 +12,7 @@ use abs_smux::{
     telegraph::TrTelegraphBinding,
 };
 use mm_ptr::x_deps::abs_mm::res_man::{TrAllocBy, TrUnique};
-use smux_v1::connection::{
+use smux_core::connection::{
     ChannelHandle, ChannelRx, ChannelTx, DockBinding, HandleError, Telegraph, TrConnCfg,
 };
 
@@ -50,7 +50,7 @@ where
 ///
 /// 第二个类型参数 `S` 是**运行时值**（`ChannelHandle<C, S>` 的第二个参数）：
 /// 时刻与「怎么等」由**连接配置**携带的运行时值提供
-/// （[`TrConnCfg::Rt`](smux_v1::connection::TrConnCfg::Rt)），因此这里不再需要
+/// （[`TrConnCfg::Rt`](smux_core::connection::TrConnCfg::Rt)），因此这里不再需要
 /// 额外的运行时类型参数。
 pub trait AcceptAsyncClosureExt<C>: Sized
 where
@@ -127,7 +127,7 @@ where
     async fn open_telegraph_async_closure<B, F>(
         &mut self,
         prepare: F,
-    ) -> Result<Telegraph<C>, smux_v1::connection::BindingError>
+    ) -> Result<Telegraph<C>, smux_core::connection::BindingError>
     where
         B: 'static + Send + Sync
             + TrUnique<Item = [MaybeUninit<u8>]>
@@ -142,7 +142,7 @@ where
     async fn open_telegraph_async_closure<B, F>(
         &mut self,
         prepare: F,
-    ) -> Result<Telegraph<C>, smux_v1::connection::BindingError>
+    ) -> Result<Telegraph<C>, smux_core::connection::BindingError>
     where
         B: 'static + Send + Sync
             + TrUnique<Item = [MaybeUninit<u8>]>

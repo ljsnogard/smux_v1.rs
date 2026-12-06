@@ -23,12 +23,12 @@
 
 use core::mem::MaybeUninit;
 
-use smux_v1::x_deps::abs_buff::{
+use smux_core::x_deps::abs_buff::{
     Demand, TrBuffRead, TrBuffWrite,
     buffer::{TrSegmMut, TrSegmRef, TrSegmView},
     error::{ReadErrTag, TrTaggedError},
 };
-use smux_v1::x_deps::{
+use smux_core::x_deps::{
     abs_smux::chan::{RingBuffAlloc, TrPrepareRing},
     mm_ptr::{Owned, x_deps::abs_mm::CoreAlloc},
 };

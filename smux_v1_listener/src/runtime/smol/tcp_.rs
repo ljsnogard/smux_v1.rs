@@ -1,7 +1,7 @@
 use async_net::{
     TcpListener as SmolTcpListener, TcpStream as SmolTcpStream,
 };
-use smux_v1::connection::TrConnCfg;
+use smux_core::connection::TrConnCfg;
 
 use crate::config::{AcceptOutput, InboundError, TrInbound};
 

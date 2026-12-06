@@ -49,8 +49,8 @@ impl RuntimeSel {
     }
 
     /// 转成 `abs_art` 的运行时节标识（用于与运行时值自报的身份比对）。
-    pub fn tag(self) -> smux_v1::x_deps::RuntimeTag {
-        use smux_v1::x_deps::RuntimeTag;
+    pub fn tag(self) -> smux_core::x_deps::RuntimeTag {
+        use smux_core::x_deps::RuntimeTag;
         match self {
             RuntimeSel::Tokio => RuntimeTag::Tokio,
             RuntimeSel::Compio => RuntimeTag::Compio,

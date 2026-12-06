@@ -70,27 +70,27 @@ pub use transport::{Buff, expect_eof, read_exact, write_all};
 
 use std::net::SocketAddr;
 
-use smux_v1::x_deps::{
+use smux_core::x_deps::{
     RuntimeTag,
     abs_art::{TrAsyncRuntime, TrLocalScope},
 };
 
 /// 本 demo 用的**运行时值**类型：直接取 `smux_v1` 的默认后端别名。
 ///
-/// `abs_art_facade::DefaultRt_`（经 `smux_v1::x_deps` 转出）由 `smux_v1` 的
+/// `abs_art_facade::DefaultRt_`（经 `smux_core::x_deps` 转出）由 `smux_v1` 的
 /// `test-*-runtime` feature
 /// **三选一**（本 demo 的 `rt-*` feature 各自恰好打开一个），因此这里不必自己按
 /// feature 分派，也不会踩上「bridge 的裸名恒为缺省 compio」那个坑。
-pub type Rt = smux_v1::x_deps::abs_art_facade::DefaultRt_;
+pub type Rt = smux_core::x_deps::abs_art_facade::DefaultRt_;
 
 /// 本 demo 用的**本地作用域**类型（连接内部五个循环的投递点，也由它驱动）。
 ///
-/// 它就是 `Rt` 交出的那一种：经 [`ScopeHost`](smux_v1::x_deps::abs_art_facade::ScopeHost)
+/// 它就是 `Rt` 交出的那一种：经 [`ScopeHost`](smux_core::x_deps::abs_art_facade::ScopeHost)
 /// 的关联类型取出，不另写一份按 feature 分派的别名。
 ///
 /// 作用域宿主 trait 已随 `smux_v1` 的 `connection/scope_host_.rs` 一起收归**后端门面**，
-/// 因此下游向门面取——`smux_v1::x_deps` 把门面转出，本 crate 不必直接依赖它。
-pub type Scope = <Rt as smux_v1::x_deps::abs_art_facade::ScopeHost>::Scope;
+/// 因此下游向门面取——`smux_core::x_deps` 把门面转出，本 crate 不必直接依赖它。
+pub type Scope = <Rt as smux_core::x_deps::abs_art_facade::ScopeHost>::Scope;
 
 //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 // 传输侧的两个半边：由**适配器 crate** 直接提供

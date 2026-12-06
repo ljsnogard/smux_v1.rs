@@ -6,7 +6,7 @@ use buffex::x_deps::abs_buff::{
     buffer::{TrProducerState, TrConsumerState},
 };
 use abs_smux::conn::{TrChannelListener, TrConnection, TrDockBinding};
-use smux_v1::connection::{Dock, HandleError};
+use smux_core::connection::{Dock, HandleError};
 
 use crate::common::{
     AcceptAsyncClosureExt,

@@ -35,7 +35,7 @@ use crate::{
     connection::{
         Dock, FrameHeader, TrConnAllocCfg,
         frame_::encode_header_,
-        owner_::TgOwner_,
+        owner_::TelegraphOwner_,
         ring_::BufferedTx,
     },
     metrics::TrMetricsSink,
@@ -54,7 +54,7 @@ where
     local_dock_: Dock,
 
     /// 该端点的身份节点句柄（含接收方向的条目队列）。
-    owner_: TgOwner_<C::ChanOwnerAlloc>,
+    owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
 
     /// 会话侧接收环写端（本循环写、应用读）。
     writer_: BufferedTx,
@@ -68,7 +68,7 @@ where
     /// 的落地处调用）。
     pub(crate) fn new_(
         local_dock: Dock,
-        owner: TgOwner_<C::ChanOwnerAlloc>,
+        owner: TelegraphOwner_<C::ChanOwnerAlloc>,
         writer: BufferedTx,
     ) -> Self {
         TgRecvCtx_ {

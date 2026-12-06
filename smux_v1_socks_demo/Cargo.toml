@@ -17,10 +17,10 @@ publish = false
 # `smux_v1` 的三个运行时 feature 是**互斥三选一**，因此这里必须 `default-features = false`：
 # 关掉它的缺省 compio 后端，后端选择完全交给本 crate 的 `rt-*` feature。
 # smux_v1 = { git = "https://gitee.com/lino_snsalias/smux_v1.rs.git" }
-smux_v1 = { path = "../smux_v1", default-features = false }
+smux_core = { path = "../smux_core", default-features = false }
 
 # 环与分配器：**不再直接依赖**——`smux_v1` 已把 `buffex` / `mm_ptr` 经 `x_deps`
-# 转出（`smux_v1::x_deps::{buffex, mm_ptr, abs_buff}`）。下游只依赖 `smux_v1`，
+# 转出（`smux_core::x_deps::{buffex, mm_ptr, abs_buff}`）。下游只依赖 `smux_v1`，
 # 就自动与它用的是**同一个源、同一个 commit**，不会再出现「同名不同源的 buffex」
 # 那种环半部类型对不上的问题。
 # buffex = { git = "https://gitee.com/lino_snsalias/buffex.git", branch = "dev/0.3.0" }
@@ -53,9 +53,9 @@ smol = "2"
 # 换运行时必须 `--no-default-features --features rt-<名字>`，否则两个后端同时打开。
 default = ["rt-compio"]
 # `smux_v1/metrics` 是**零依赖**的可选特性；本 demo 的每一格都要采集计数。
-rt-tokio = ["smux_v1/metrics", "smux_v1/test-tokio-runtime"]
-rt-compio = ["smux_v1/metrics", "smux_v1/test-compio-runtime"]
-rt-smol = ["smux_v1/metrics", "smux_v1/test-smol-runtime"]
+rt-tokio = ["smux_core/metrics", "smux_core/test-tokio-runtime"]
+rt-compio = ["smux_core/metrics", "smux_core/test-compio-runtime"]
+rt-smol = ["smux_core/metrics", "smux_core/test-smol-runtime"]
 
 # crate 名与 bin 名都是下划线形式，nightly cargo 的 kebab-case 命名 lint 在这里纯属噪音。
 [lints.cargo]

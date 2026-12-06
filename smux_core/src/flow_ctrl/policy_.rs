@@ -68,7 +68,7 @@ pub trait TrFlowCtrlPolicy {
 /// # Examples
 ///
 /// ```
-/// use smux_v1::flow_ctrl::DefaultPolicy;
+/// use smux_core::flow_ctrl::DefaultPolicy;
 ///
 /// // 策略是 ZST：不含状态，按值传递即可。
 /// let policy = DefaultPolicy::new();

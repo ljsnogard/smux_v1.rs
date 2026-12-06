@@ -58,6 +58,6 @@ async fn cross_thread_bind_and_channels_tokio_() {
     eprintln!(
         "[event-probe] cross_thread({} channels): {:?}",
         common::K_CROSS_THREAD_CHANNELS,
-        smux_v1::connection::loop_probe_::event_probe_snapshot_()
+        smux_core::connection::loop_probe_::event_probe_snapshot_()
     );
 }

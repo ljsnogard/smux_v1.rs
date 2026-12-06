@@ -151,7 +151,7 @@ use crate::{
     connection::{
         ConnArena_, Dock, MpmcChanCfg_, MuxError, TrConnAllocCfg, new_arena_,
         owner_::{
-            AbortCode_, ChannelNotice, ChannelOwner_, LsnOwner_, TgOwner_,
+            AbortCode_, ChannelNotice, ChannelOwner_, LsnOwner_, TelegraphOwner_,
             new_listener_owner_, new_owner_, new_telegraph_owner_,
         },
         pending_msg_::{PendingMsgApp_, PendingMsgMain_, new_pending_msg_},
@@ -419,7 +419,7 @@ where
     /// 保留在表槽里是为了形状统一，以及后续「按 `remote_dock` 路由 DATAGRAM」能直接
     /// 从身份表拿到该端点的节点。
     #[allow(dead_code)]
-    Telegraph(TgOwner_<C::ChanOwnerAlloc>),
+    Telegraph(TelegraphOwner_<C::ChanOwnerAlloc>),
 
     /// 监听器（键的 `remote` 固定为 `wildcard`）。
     Listener(LsnOwner_<C::ChanOwnerAlloc>),
@@ -1191,7 +1191,7 @@ where
     ///
     /// **放在锁外**：构造后不再变化，因此取用与触发都无需取锁（`Drop` 路径要的
     /// 正是这一点）。
-    loops_: [CancelToken_<C::CoreAlloc>; 4],
+    loops_: [CancelToken_<C::ConnCoreAlloc>; 4],
 
     /// 连接级 bump arena（请求完成源 `Tcs_` 的载体）。
     ///
@@ -2473,7 +2473,7 @@ where
         &self,
         local_dock: Dock,
         cancel: K,
-    ) -> Result<TgOwner_<C::ChanOwnerAlloc>, ReserveErr_> {
+    ) -> Result<TelegraphOwner_<C::ChanOwnerAlloc>, ReserveErr_> {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel).await?;
         let inner = &mut *guard;
@@ -2851,7 +2851,7 @@ where
     /// 取第 `idx` 个循环的取消令牌（`0` = 解复用，`1` = 复用，`2` = 计时）。
     ///
     /// 令牌在锁外，因此本方法**不取锁**（构造路径与 `Drop` 路径都依赖这一点）。
-    pub(crate) fn loop_token_(&self, idx: usize) -> CancelToken_<C::CoreAlloc> {
+    pub(crate) fn loop_token_(&self, idx: usize) -> CancelToken_<C::ConnCoreAlloc> {
         self.loops_[idx].clone()
     }
 
@@ -2879,6 +2879,7 @@ where
 
 #[cfg(test)]
 mod tests_ {
+    use alloc::{vec, vec::Vec};
     use std::{collections::BTreeMap, time::Duration};
 
     use mm_ptr::x_deps::abs_mm::CoreAlloc;
@@ -2923,7 +2924,7 @@ mod tests_ {
         fn reserve_telegraph_t_(
             &self,
             local_dock: Dock,
-        ) -> impl core::future::Future<Output = Result<TgOwner_<CoreAlloc>, ReserveErr_>>;
+        ) -> impl core::future::Future<Output = Result<TelegraphOwner_<CoreAlloc>, ReserveErr_>>;
         fn release_telegraph_t_(
             &self,
             local_dock: Dock,
@@ -3018,7 +3019,7 @@ mod tests_ {
                 .await
         }
 
-    async fn reserve_telegraph_t_(&self, local_dock: Dock) -> Result<TgOwner_<CoreAlloc>, ReserveErr_> {
+    async fn reserve_telegraph_t_(&self, local_dock: Dock) -> Result<TelegraphOwner_<CoreAlloc>, ReserveErr_> {
             self.reserve_telegraph_(local_dock, NonCancellableToken::new())
                 .await
         }

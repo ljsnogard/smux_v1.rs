@@ -136,14 +136,14 @@ mod common;
 use common::AcceptAsyncClosureExt;
 
 use abs_art::TrLocalScope;
-use smux_v1::single_runtime_test_;
+use smux_core::single_runtime_test_;
 use abs_smux::{
     chan::TrChannelHalf,
     conn::{TrChannelListener, TrConnection, TrDockBinding},
     dock::TrDock,
 };
 use buffex::x_deps::abs_buff::{TrBuffRead, TrBuffWrite};
-use smux_v1::{
+use smux_core::{
     connection::{
         BindError, ChannelListener, ChannelRx, ChannelTx, Dock, DockBinding, MuxConnection,
         MuxError,
@@ -175,10 +175,10 @@ const K_CLIENT_DOCK_BASE: u32 = 0x1000u32;
 //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 
 /// L4 的读半边。
-type WireRx = smux_v1::connection::BufferedRx;
+type WireRx = smux_core::connection::BufferedRx;
 
 /// L4 的写半边。
-type WireTx = smux_v1::connection::BufferedTx;
+type WireTx = smux_core::connection::BufferedTx;
 
 /// L5 的连接对象。客户端与服务端同型，只是握手角色不同。
 ///

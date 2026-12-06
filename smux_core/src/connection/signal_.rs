@@ -29,7 +29,7 @@
 use crate::{
     connection::{
         Dock, FrameKind, TrConnAllocCfg,
-        owner_::{ChannelOwner_, TgOwner_},
+        owner_::{ChannelOwner_, TelegraphOwner_},
         ring_::{BufferedRx, BufferedTx},
     },
     flow_ctrl::{Credit, RecvTotal},
@@ -159,7 +159,7 @@ where
         local_dock_: Dock,
 
         /// 该端点的身份节点句柄（循环由它取「已提交报文长度」队列）。
-        owner_: TgOwner_<C::ChanOwnerAlloc>,
+        owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
 
         /// 会话侧发送环读端（应用写、本循环读）。
         reader_: BufferedRx,
@@ -191,7 +191,7 @@ where
     /// 造一条 telegraph 的写侧 `Attach`。
     pub(crate) fn new_tg_(
         local_dock_: Dock,
-        owner_: TgOwner_<C::ChanOwnerAlloc>,
+        owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
         reader_: BufferedRx,
     ) -> Self {
         WriteAttach_::Telegraph {
@@ -242,7 +242,7 @@ where
         local_dock_: Dock,
 
         /// 该端点的身份节点句柄（接收方向的报文边界记在它内联的队列里）。
-        owner_: TgOwner_<C::ChanOwnerAlloc>,
+        owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
 
         /// 会话侧接收环写端（读循环写、本循环读）。
         writer_: BufferedTx,
@@ -269,7 +269,7 @@ where
     /// 造一条 telegraph 的读侧 `Attach`。
     pub(crate) fn new_tg_(
         local_dock_: Dock,
-        owner_: TgOwner_<C::ChanOwnerAlloc>,
+        owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
         writer_: BufferedTx,
     ) -> Self {
         ReadAttach_::Telegraph {

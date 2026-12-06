@@ -5,13 +5,13 @@
 //!
 //! - **每连接一个 arena**：[`BumpListAlloc`] 是纯句柄（一个指针宽），`Clone` 只增加
 //!   第一页 Core 的引用计数，最后一个句柄析构时才把所有页归还给底层分配器；
-//! - **完成源用单层 `alloc::sync::Arc`**：`Arc::try_new_in(value, arena.clone())` 把 `ArcInner`
-//!   控制块与数据**一起**分在 arena 里；`Arc` 句柄自带的 `alloc` 字段持一份 arena
-//!   克隆来保活。因此：
+//! - **完成源用单层 [`mm_ptr::Shared`]**：`Shared::try_new(value, arena.clone())` 把
+//!   `SharedInner` 控制块与数据**一起**分在 arena 里；`Shared` 句柄自带的 `alloc`
+//!   字段持一份 arena 克隆来保活。因此：
 //!   - 不再需要显式「关闭连接级域」（旧 `close_conn_scope_`）——最后一个强引用
-//!     Drop 时 `Arc` 依次「析构数据 → 用 `alloc` 归还块 → 析构 `alloc`（arena 计数
-//!     递减）」，释放与保活都由标准库保证；
-//!   - 没有第二层 `Arc`、没有自研引用计数头、**零新 unsafe**。
+//!     Drop 时 `Shared` 依次「析构数据 → 用 `alloc` 归还块 → 析构 `alloc`（arena
+//!     计数递减）」，释放与保活都由 `mm_ptr` 保证；
+//!   - 没有第二层引用计数、没有自研引用计数头、**零新 unsafe**。
 //!
 //! # 页大小与开销
 //!
@@ -23,17 +23,17 @@
 //! # 依赖面
 //!
 //! arena 层只使用 `BumpListAlloc::{with_strategy, Allocator, Clone, Drop}` 与
-//! `alloc::sync::Arc`（`Arc` 的克隆 / 释放所需的分配器可克隆性由 `bumplist_alloc` 自身提供，
-//! 已由 `ljsnogard/bumplist_alloc.rs#1` 定稿保留）。**不使用**任何带 `'a` 借用的
-//! 适配器（它会传染进 `MpmcChan<'static, …>`），也不使用 `Box` 借用。
+//! [`mm_ptr::Shared`]（`Shared` 的克隆 / 释放所需的分配器可克隆性由 `bumplist_alloc`
+//! 自身提供，已由 `ljsnogard/bumplist_alloc.rs#1` 定稿保留）。**不使用**任何带 `'a`
+//! 借用的适配器（它会传染进 `MpmcChan<'static, …>`），也不使用 `Owned` 借用。
 //!
 //! # `Send` / `Sync`
 //!
-//! 由 `alloc::sync::Arc` 的条件 impl 给出：`BumpListAlloc<S, A>: Send + Sync` 要求 `A: Send`
-//! （`bumplist_alloc` 已实现），`Arc<T, A>: Send + Sync` 要求 `T: Send + Sync` 与
+//! 由 `Shared` 的条件 impl 给出：`BumpListAlloc<S, A>: Send + Sync` 要求 `A: Send`
+//! （`bumplist_alloc` 已实现），`Shared<T, A>: Send + Sync` 要求 `T: Send + Sync` 与
 //! `A: Send + Sync`。与旧 `Retain` 的条件 `Send`/`Sync` 约束一致。
 
-use alloc::sync::Arc;
+use mm_ptr::Shared;
 
 use bumplist_alloc::{BumpListAlloc, BumpListAllocError, PageSize, SegregatedFit};
 
@@ -51,11 +51,11 @@ const K_ARENA_PAGE_SIZE: PageSize = PageSize::P8K;
 pub(crate) type ConnArena_<C> =
     BumpListAlloc<SegregatedFit, <C as TrMuxAllocConfig>::RegistryAlloc>;
 
-/// 请求完成源的 `Arc` 句柄：控制块与数据都在连接级 arena 里。
+/// 请求完成源的 [`Shared`] 句柄：控制块与数据都在连接级 arena 里。
 ///
 /// `T` 是完成源的结果类型；`C` 只用于定位连接配置（从而定位 arena 的页来源
-/// 分配器类型）。最后一个强引用 Drop 时 `Arc` 用句柄内的 `alloc` 归还块。
-pub(crate) type TcsOf_<T, C> = Arc<TcsInner_<T>, ConnArena_<C>>;
+/// 分配器类型）。最后一个强引用 Drop 时 `Shared` 用句柄内的 `alloc` 归还块。
+pub(crate) type TcsOf_<T, C> = Shared<TcsInner_<T>, ConnArena_<C>>;
 
 /// 用调用方注入的结构分配器建一个连接级 arena。
 ///
@@ -99,11 +99,9 @@ where
 #[cfg(test)]
 mod tests_ {
     use core::mem::size_of;
+    use alloc::alloc::Global;
     use std::{
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
+        sync::atomic::{AtomicUsize, Ordering},
         thread,
     };
 
@@ -113,20 +111,19 @@ mod tests_ {
     /// 编译期断言 `T: Send + Sync` 的辅助。
     fn assert_send_sync_<T: Send + Sync>() {}
 
-    /// 测试 arena 句柄单指针、完成源句柄 = 指针 + 内嵌 arena 句柄。
+    /// 测试 arena 句柄与完成源句柄都是单指针。
     /// - 手段：取 `ConnArena_<SingleConnAllocCfg>` 与
     ///   `TcsOf_<u32, SingleConnAllocCfg>` 的 `size_of`。
-    /// - 判断：arena 等于 `size_of::<usize>()`（`BumpListAlloc` 只是 `NonNull` +
-    ///   `PhantomData`）；`Arc<T, A>` 的句柄是「数据指针 + `alloc` 字段里的 arena
-    ///   克隆」，因此恰好比 arena 多一个指针宽。
+    /// - 判断：两者都等于 `size_of::<usize>()`（`BumpListAlloc` 只是 `NonNull` +
+    ///   `PhantomData`；`Shared<T, A>` 的句柄只有数据指针，`alloc` 存在控制块里，
+    ///   因此**不**像 `Arc<T, A>` 那样多带一份分配器）。
     ///
-    /// Test goal: the arena handle is one pointer and the completion-source handle is a
-    /// pointer plus the embedded arena handle.
+    /// Test goal: both the arena handle and the completion-source handle are one pointer.
     /// - Method: take `size_of` of `ConnArena_<SingleConnAllocCfg>` and
     ///   `TcsOf_<u32, SingleConnAllocCfg>`.
-    /// - Assertion: the arena equals `size_of::<usize>()` (`BumpListAlloc` is just a
-    ///   `NonNull` plus `PhantomData`); `Arc<T, A>` is "data pointer + arena clone in
-    ///   the `alloc` field", so exactly one pointer wider than the arena.
+    /// - Assertion: both equal `size_of::<usize>()` (`BumpListAlloc` is just a `NonNull`
+    ///   plus `PhantomData`; a `Shared<T, A>` handle is only the data pointer because
+    ///   the allocator lives inside the control block, unlike `Arc<T, A>`).
     #[test]
     fn arena_handle_is_single_pointer_() {
         assert_eq!(
@@ -135,15 +132,15 @@ mod tests_ {
         );
         assert_eq!(
             size_of::<TcsOf_<u32, SingleConnAllocCfg>>(),
-            size_of::<usize>() + size_of::<ConnArena_<SingleConnAllocCfg>>()
+            size_of::<usize>()
         );
     }
 
-    /// 测试 arena 与 `Arc<_, arena>` 在类型层面满足 `Send + Sync`。
+    /// 测试 arena 与 `Shared<_, arena>` 在类型层面满足 `Send + Sync`。
     /// - 手段：用编译期断言函数实例化 `ConnArena_` / `TcsOf_` 的 `Send + Sync`。
     /// - 判断：能通过编译即成立；运行期无断言（本用例只为钉住条件 impl）。
     ///
-    /// Test goal: the arena and `Arc<_, arena>` are `Send + Sync` at the type level.
+    /// Test goal: the arena and `Shared<_, arena>` are `Send + Sync` at the type level.
     /// - Method: instantiate a compile-time `Send + Sync` assertion for `ConnArena_`
     ///   and `TcsOf_`.
     /// - Assertion: compilation itself is the check; there is no runtime assertion.
@@ -153,39 +150,39 @@ mod tests_ {
         assert_send_sync_::<TcsOf_<u64, SingleConnAllocCfg>>();
     }
 
-    /// 测试 arena 保活：drop 外层 arena 句柄后，已分配的 `Arc` 仍可访问。
-    /// - 手段：建 arena，`Arc::try_new_in(42u64, arena.clone())`，先 drop arena 的
-    ///   原始句柄，再读 `Arc` 的值；最后 drop `Arc`。
+    /// 测试 arena 保活：drop 外层 arena 句柄后，已分配的 `Shared` 仍可访问。
+    /// - 手段：建 arena，`Shared::try_new(42u64, arena.clone())`，先 drop arena 的
+    ///   原始句柄，再读 `Shared` 的值；最后 drop `Shared`。
     /// - 判断：drop arena 后读到 42；整个过程不 panic、不 UAF。
     ///
-    /// Test goal: a live `Arc` keeps its arena alive after the outer handle is dropped.
-    /// - Method: build an arena, `Arc::try_new_in(42u64, arena.clone())`, drop the
-    ///   original arena handle, then read through the `Arc`; finally drop the `Arc`.
+    /// Test goal: a live `Shared` keeps its arena alive after the outer handle is dropped.
+    /// - Method: build an arena, `Shared::try_new(42u64, arena.clone())`, drop the
+    ///   original arena handle, then read through the `Shared`; finally drop the `Shared`.
     /// - Assertion: the value still reads 42 after the arena handle is gone, with no
     ///   panic and no use-after-free.
     #[test]
-    fn arena_stays_alive_while_arc_exists_() {
+    fn arena_stays_alive_while_shared_exists_() {
         let arena: ConnArena_<SingleConnAllocCfg> =
             new_test_arena_::<SingleConnAllocCfg>();
-        let value = Arc::try_new_in(42u64, arena.clone()).expect("arena 分配应当成功");
+        let value = Shared::try_new(42u64, arena.clone()).expect("arena 分配应当成功");
         drop(arena);
         assert_eq!(*value, 42u64);
     }
 
-    /// 测试块析构与 arena 归还的平衡：值在最后一个 `Arc` 释放时恰好析构一次。
+    /// 测试块析构与 arena 归还的平衡：值在最后一个 `Shared` 释放时恰好析构一次。
     /// - 手段：建 arena，分配一个带析构计数的 `DropProbe_`，clone 两份句柄后逐个
-    ///   drop（先 drop 全部 `Arc` 与原 arena 句柄），统计析构次数。
+    ///   drop（先 drop 全部 `Shared` 与原 arena 句柄），统计析构次数。
     /// - 判断：`DropProbe_` 的析构计数恰为 1（数据恰好析构一次），且进程不 panic。
     ///
-    /// Test goal: the value is destroyed exactly once when the last `Arc` is released.
+    /// Test goal: the value is destroyed exactly once when the last `Shared` is released.
     /// - Method: build an arena, allocate a `DropProbe_` that counts its drops, clone
     ///   the handle a few times, then drop everything (including the arena handle).
     /// - Assertion: the probe's drop counter is exactly 1 (data destroyed exactly
     ///   once) with no panic.
     #[test]
-    fn arena_arc_drops_value_exactly_once_() {
+    fn arena_shared_drops_value_exactly_once_() {
         struct DropProbe_ {
-            count_: Arc<AtomicUsize>,
+            count_: Shared<AtomicUsize, Global>,
         }
 
         impl Drop for DropProbe_ {
@@ -194,10 +191,10 @@ mod tests_ {
             }
         }
 
-        let count = Arc::new(AtomicUsize::new(0usize));
+        let count = Shared::new(AtomicUsize::new(0usize), Global);
         let arena: ConnArena_<SingleConnAllocCfg> =
             new_test_arena_::<SingleConnAllocCfg>();
-        let first = Arc::try_new_in(
+        let first = Shared::try_new(
             DropProbe_ {
                 count_: count.clone(),
             },
@@ -211,22 +208,22 @@ mod tests_ {
         assert_eq!(count.load(Ordering::SeqCst), 1usize);
     }
 
-    /// 测试跨线程共享：两个线程各自 clone / 读取同一个 `Arc`，最后回到主线程 drop。
-    /// - 手段：主线程建 arena 与 `Arc`，clone 两份分别 move 进两个 `thread::spawn`；
+    /// 测试跨线程共享：两个线程各自 clone / 读取同一个 `Shared`，最后回到主线程 drop。
+    /// - 手段：主线程建 arena 与 `Shared`，clone 两份分别 move 进两个 `thread::spawn`；
     ///   线程内读取值并通过 channel 回传；join 后主线程 drop 最后一个句柄。
     /// - 判断：两个线程都读到同一个值；join 正常；析构计数（若有）只发生一次。
     ///
-    /// Test goal: one `Arc` from the arena can be shared across threads.
-    /// - Method: the main thread builds the arena and an `Arc`, clones it into two
+    /// Test goal: one `Shared` from the arena can be shared across threads.
+    /// - Method: the main thread builds the arena and an `Shared`, clones it into two
     ///   `thread::spawn` workers; each worker reads the value and reports back; the
     ///   main thread joins and then drops the last handle.
     /// - Assertion: both workers observe the same value; joins succeed; the value is
     ///   destroyed exactly once.
     #[test]
-    fn arena_arc_is_shareable_across_threads_() {
+    fn arena_shared_is_shareable_across_threads_() {
         let arena: ConnArena_<SingleConnAllocCfg> =
             new_test_arena_::<SingleConnAllocCfg>();
-        let value = Arc::try_new_in(7u64, arena.clone()).expect("arena 分配应当成功");
+        let value = Shared::try_new(7u64, arena.clone()).expect("arena 分配应当成功");
         let handles: std::vec::Vec<_> = (0usize..2usize)
             .map(|_| {
                 let shared = value.clone();
@@ -241,13 +238,13 @@ mod tests_ {
 
     /// 测试多线程并发在**同一个 arena** 上分配 / 释放。
     /// - 手段：建一个 arena，clone 出 4 份句柄分别 move 进 4 个线程；每个线程分配
-    ///   1000 个 `Arc<u64>` 并立即释放，最后 join 全部线程。
+    ///   1000 个 `Shared<u64, Global>` 并立即释放，最后 join 全部线程。
     /// - 判断：全部线程正常结束且每次分配的值正确；进程不 panic（页锁与引用计数在
     ///   并发下正确）。
     ///
     /// Test goal: one arena serves concurrent allocate/free from several threads.
     /// - Method: build one arena and clone four handles into four threads; each thread
-    ///   allocates 1000 `Arc<u64>` values and drops them, then join every thread.
+    ///   allocates 1000 `Shared<u64, Global>` values and drops them, then join every thread.
     /// - Assertion: every thread finishes normally with the right values and the process
     ///   does not panic (page locks and refcounts are correct under concurrency).
     #[test]
@@ -261,7 +258,7 @@ mod tests_ {
                     for index in 0u64..1_000u64 {
                         let value = thread_index * 1_000u64 + index;
                         let cell =
-                            Arc::try_new_in(value, arena.clone()).expect("arena 分配应当成功");
+                            Shared::try_new(value, arena.clone()).expect("arena 分配应当成功");
                         assert_eq!(*cell, value);
                     }
                 })
@@ -273,13 +270,13 @@ mod tests_ {
     }
 
     /// 测试多次分配 / 释放后 arena 仍可继续服务（`SegregatedFit` 复用已释放块）。
-    /// - 手段：在同一个 arena 上循环分配并立刻释放 10000 个 `Arc<u64>`，随后再分配
+    /// - 手段：在同一个 arena 上循环分配并立刻释放 10000 个 `Shared<u64, Global>`，随后再分配
     ///   一个并读回。
     /// - 判断：循环不 panic、末尾分配成功且值正确（页内块复用语义由分配器保证，
     ///   这里只钉住「句柄生命周期正确 + 可持续分配」）。
     ///
     /// Test goal: the arena keeps serving after many allocate/free cycles.
-    /// - Method: loop 10000 times allocating then immediately dropping an `Arc<u64>`
+    /// - Method: loop 10000 times allocating then immediately dropping an `Shared<u64, Global>`
     ///   on the same arena, then allocate once more and read it back.
     /// - Assertion: the loop does not panic and the final allocation succeeds with the
     ///   right value (block reuse is the allocator's contract; this test pins handle
@@ -289,10 +286,10 @@ mod tests_ {
         let arena: ConnArena_<SingleConnAllocCfg> =
             new_test_arena_::<SingleConnAllocCfg>();
         for i in 0u64..10_000u64 {
-            let item = Arc::try_new_in(i, arena.clone()).expect("arena 分配应当成功");
+            let item = Shared::try_new(i, arena.clone()).expect("arena 分配应当成功");
             assert_eq!(*item, i);
         }
-        let last = Arc::try_new_in(12345u64, arena.clone()).expect("arena 分配应当成功");
+        let last = Shared::try_new(12345u64, arena.clone()).expect("arena 分配应当成功");
         assert_eq!(*last, 12345u64);
     }
 }

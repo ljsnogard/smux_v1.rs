@@ -23,7 +23,7 @@ use crate::flow_ctrl::{Credit, RecvTotal};
 /// # Examples
 ///
 /// ```
-/// use smux_v1::flow_ctrl::WindowReport;
+/// use smux_core::flow_ctrl::WindowReport;
 ///
 /// let report = WindowReport::new(1024, 4096);
 /// assert_eq!(report.recv_total(), 1024);

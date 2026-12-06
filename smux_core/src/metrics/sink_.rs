@@ -38,7 +38,7 @@
 //! # Examples
 //!
 //! ```
-//! use smux_v1::metrics::{NoMetrics, TrMetricsSink};
+//! use smux_core::metrics::{NoMetrics, TrMetricsSink};
 //!
 //! // `NoMetrics` 是零大小的空实现：feature 关闭时的缺省占位。
 //! let sink = NoMetrics;
@@ -50,8 +50,8 @@
 //!
 //! ```
 //! use core::sync::atomic::{AtomicU64, Ordering};
-//! use smux_v1::connection::{Dock, FrameKind, MuxError};
-//! use smux_v1::metrics::{
+//! use smux_core::connection::{Dock, FrameKind, MuxError};
+//! use smux_core::metrics::{
 //!     ChannelCloseReason, ConnCloseReason, FrameDir, TrMetricsSink,
 //! };
 //!
@@ -113,7 +113,7 @@ use crate::connection::{Dock, FrameKind, MuxError};
 /// # Examples
 ///
 /// ```
-/// use smux_v1::metrics::FrameDir;
+/// use smux_core::metrics::FrameDir;
 ///
 /// assert_ne!(FrameDir::Send, FrameDir::Recv);
 /// ```
@@ -134,7 +134,7 @@ pub enum FrameDir {
 /// # Examples
 ///
 /// ```
-/// use smux_v1::metrics::ConnCloseReason;
+/// use smux_core::metrics::ConnCloseReason;
 ///
 /// let reason = ConnCloseReason::Transport;
 /// assert_eq!(reason, ConnCloseReason::Transport);
@@ -167,7 +167,7 @@ pub enum ConnCloseReason {
 /// # Examples
 ///
 /// ```
-/// use smux_v1::metrics::ChannelCloseReason;
+/// use smux_core::metrics::ChannelCloseReason;
 ///
 /// assert_ne!(ChannelCloseReason::Fin, ChannelCloseReason::IdleTimeout);
 /// ```
@@ -204,11 +204,11 @@ pub enum ChannelCloseReason {
 /// # Examples
 ///
 /// ```
-/// use smux_v1::metrics::{NoMetrics, TrMetricsSink};
+/// use smux_core::metrics::{NoMetrics, TrMetricsSink};
 ///
 /// fn report(sink: &impl TrMetricsSink) {
 ///     sink.on_conn_opened();
-///     sink.on_conn_closed(smux_v1::metrics::ConnCloseReason::Local, 42);
+///     sink.on_conn_closed(smux_core::metrics::ConnCloseReason::Local, 42);
 /// }
 ///
 /// // 空实现：什么都不做，也不会 panic。
@@ -331,14 +331,14 @@ pub trait TrMetricsSink: Send + Sync + 'static {
 /// # Examples
 ///
 /// ```
-/// use smux_v1::metrics::{NoMetrics, TrMetricsSink};
+/// use smux_core::metrics::{NoMetrics, TrMetricsSink};
 ///
 /// let sink = NoMetrics;
 /// sink.on_frame(
-///     smux_v1::metrics::FrameDir::Send,
-///     smux_v1::connection::Dock::new(3u32),
-///     smux_v1::connection::Dock::new(7u32),
-///     smux_v1::connection::FrameKind::Data,
+///     smux_core::metrics::FrameDir::Send,
+///     smux_core::connection::Dock::new(3u32),
+///     smux_core::connection::Dock::new(7u32),
+///     smux_core::connection::FrameKind::Data,
 ///     1024,
 /// );
 /// ```

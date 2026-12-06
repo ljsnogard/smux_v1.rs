@@ -20,7 +20,7 @@ use std::process::ExitCode;
 use compio::net::{UnixListener, UnixStream};
 
 use buffex_compio_adapt::DefaultAllocConfig;
-use smux_v1::{
+use smux_core::{
     connection::{ChannelListener, Dock, DockBinding, MuxConnection},
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},
@@ -58,7 +58,7 @@ pub struct CompioEnv {
 impl CompioEnv {
     /// 取当前运行时值与作用域（必须在 compio 上下文内调用）。
     pub fn current() -> Self {
-        let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         let scope = rt.local_scope();
         CompioEnv { rt_: rt, scope_: scope }
     }
@@ -290,7 +290,7 @@ pub fn run_blocking() -> ExitCode {
     let runtime = cli_::K_COMPILED_RUNTIME;
     // 自检要在后端上下文里做，因此借 `Drive::drive` 跑一遍（它会建一个 compio 运行时）。
     let checked = <crate::DriveHere as Drive>::drive(async {
-        let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         crate::assert_runtime(&rt, runtime)?;
         crate::assert_runtime(&rt, plan.runtime)?;
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
@@ -325,7 +325,7 @@ impl Drive for crate::DriveHere {
     {
         // **不再建运行时**：`drive` 已经建好 compio 运行时（thread-local 的
         // `CURRENT_RUNTIME`），这里只把用例体交给它（`run_until` 对本后端是原样返回）。
-        let rt_value: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt_value: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         let scope = rt_value.local_scope();
         Ok(scope.run_until(body(&rt_value, &scope)).await)
     }
@@ -340,7 +340,7 @@ impl Drive for crate::DriveHere {
         let driver = compio::runtime::Runtime::new()
             .map_err(|err| format!("建 compio 运行时失败：{err}"))?;
         Ok(driver.block_on(async {
-            let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+            let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
             // `block_on` 来自 `TrBlockOn`（与 `TrLocalScope` 一样由 `abs_art` 提供）。
             TrBlockOn::block_on(&rt, future)
         }))
@@ -352,7 +352,7 @@ impl Drive for crate::DriveHere {
     {
         // 汇总层已在 `drive` 建的 compio 运行时里；本后端的 `run_until` 是「原样返回
         // future」，直接 await 即可（运行时自己 tick 队列与 proactor）。
-        let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         let scope = rt.local_scope();
         scope.run_until(future).await
     }
@@ -389,13 +389,13 @@ mod tests {
         let got = <crate::DriveHere as Drive>::drive(
             <crate::DriveHere as Drive>::with_scope(|rt, _scope| {
                 Box::pin(async move {
-                    smux_v1::x_deps::abs_art::TrAsyncRuntime::about(rt)
+                    smux_core::x_deps::abs_art::TrAsyncRuntime::about(rt)
                 })
             }),
         );
         let tag = got
             .expect("驱动应当成功")
             .expect("应当给出运行时值");
-        assert_eq!(tag, smux_v1::x_deps::RuntimeTag::Compio);
+        assert_eq!(tag, smux_core::x_deps::RuntimeTag::Compio);
     }
 }
