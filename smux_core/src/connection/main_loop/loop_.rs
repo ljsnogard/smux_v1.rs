@@ -1022,23 +1022,90 @@ async fn handle_public_open_<C, K>(
 {
     let local = header.remote_dock();
     let remote = header.local_dock();
-    let now_millis = shared.conn_clock_().now_millis_();
-    let Some(report) = window_report_(header) else {
-        return;
-    };
     let owner = shared
         .reg_()
         .channel_owner_(local, remote, cancel.child_token())
         .await;
     match owner {
         Result::Ok(Option::Some(owner)) => {
-            let _ = owner.send_on_report_(report);
-            owner.set_peer_opened_();
-            owner.mark_data_(now_millis);
-            owner.notify_establish_();
-            // 0 字节载荷是响应方握手用的 `OPEN`（只是确认），不携带消息；
-            // 它的 welcome 在随后的 `ACCEPT` 里。真正的空 message 编码是
-            // `0x0000`（2 字节），不会被这条判据跳过。
+            handle_public_open_known_::<C, K>(shared, owner, header, payload, cancel).await
+        }
+        Result::Ok(Option::None) => {
+            handle_public_open_new_::<C, K>(shared, public_tx_w, header, payload, cancel).await
+        }
+        Result::Err(_) => {}
+    }
+}
+
+/// `OPEN` 落在**已登记**的子流上：记录对端窗口 / 已打开事实，并投递开场消息。
+async fn handle_public_open_known_<C, K>(
+    shared: &MuxShared_<C>,
+    owner: conn::owner_::ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
+    header: &FrameHeader,
+    payload: &[u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let local = header.remote_dock();
+    let remote = header.local_dock();
+    let now_millis = shared.conn_clock_().now_millis_();
+    let Some(report) = window_report_(header) else {
+        return;
+    };
+    let _ = owner.send_on_report_(report);
+    owner.set_peer_opened_();
+    owner.mark_data_(now_millis);
+    owner.notify_establish_();
+    // 0 字节载荷是响应方握手用的 `OPEN`（只是确认），不携带消息；
+    // 它的 welcome 在随后的 `ACCEPT` 里。真正的空 message 编码是
+    // `0x0000`（2 字节），不会被这条判据跳过。
+    if !payload.is_empty() {
+        let _ = shared
+            .reg_()
+            .write_msg_incoming_(
+                local,
+                remote,
+                payload,
+                shared.pending_msg_cap_(),
+                cancel.child_token(),
+            )
+            .await;
+    }
+}
+
+/// `OPEN` 没有对应身份：尝试登记为**入向**子流；登记失败就回 `REJECT`。
+async fn handle_public_open_new_<C, K>(
+    shared: &MuxShared_<C>,
+    public_tx_w: &mut BufferedTx,
+    header: &FrameHeader,
+    payload: &[u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let local = header.remote_dock();
+    let remote = header.local_dock();
+    let now_millis = shared.conn_clock_().now_millis_();
+    let Some(report) = window_report_(header) else {
+        return;
+    };
+    let cap = shared.pending_msg_cap_();
+    match shared
+        .reg_()
+        .reserve_inbound_(
+            local,
+            remote,
+            report,
+            now_millis,
+            cap,
+            cancel.child_token(),
+        )
+        .await
+    {
+        Result::Ok(_) => {
             if !payload.is_empty() {
                 let _ = shared
                     .reg_()
@@ -1046,59 +1113,28 @@ async fn handle_public_open_<C, K>(
                         local,
                         remote,
                         payload,
-                        shared.pending_msg_cap_(),
+                        cap,
                         cancel.child_token(),
                     )
                     .await;
             }
         }
-        Result::Ok(Option::None) => {
-            let cap = shared.pending_msg_cap_();
-            match shared
-                .reg_()
-                .reserve_inbound_(
+        Result::Err(_) => {
+            let _ = write_control_frame_async_::<C, _>(
+                public_tx_w,
+                shared,
+                &ControlFrame_::with_window_(
+                    FrameKind::Reject,
+                    0u8,
                     local,
                     remote,
-                    report,
-                    now_millis,
-                    cap,
-                    cancel.child_token(),
-                )
-                .await
-            {
-                Result::Ok(_) => {
-                    if !payload.is_empty() {
-                        let _ = shared
-                            .reg_()
-                            .write_msg_incoming_(
-                                local,
-                                remote,
-                                payload,
-                                cap,
-                                cancel.child_token(),
-                            )
-                            .await;
-                    }
-                }
-                Result::Err(_) => {
-                    let _ = write_control_frame_async_::<C, _>(
-                        public_tx_w,
-                        shared,
-                        &ControlFrame_::with_window_(
-                            FrameKind::Reject,
-                            0u8,
-                            local,
-                            remote,
-                            Option::None,
-                        ),
-                        &[],
-                        cancel,
-                    )
-                    .await;
-                }
-            }
+                    Option::None,
+                ),
+                &[],
+                cancel,
+            )
+            .await;
         }
-        Result::Err(_) => {}
     }
 }
 
