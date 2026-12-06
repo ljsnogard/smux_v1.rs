@@ -497,10 +497,12 @@ where
     report_("绑定 + 监听", bind_global, bind_injected);
     // 身份节点（`Shared<DockBinding_>`）与请求通道的等待节点都走**注入**分配器；
     // 完成源（`Tcs_`）自 issue #1（方案 A″）起放在**每连接一个**的连接级 bump
-    // arena 里，由 `Arc::try_new_in` 同步分配（`ArcInner` 控制块与数据同块）；4 个
-    // 循环的固定暂存（main 的整帧 / message、mux 的搬出、demux 的载荷）同样改为
-    // 注入分配器上的同步 `Owned<[u8], _>`。因此注入侧的线性增长项仍只有「身份 +
-    // 请求等待节点 + retired 临时列表」，另加 4 次固定暂存；全局侧只钉一个量级上限。
+    // arena 里，由 `Arc::try_new_in` 同步分配（`ArcInner` 控制块与数据同块）；各循环
+    // 的固定暂存（main 的整帧 / message、mux 的搬出、demux 的载荷）自 `465c854` 起
+    // 改由 per-loop `BumpListAlloc` 的页承载，因此本阶段计到的是**各循环 bump 的页**
+    // （首页 + 需要大页的那几次），不再是 4 次直接的 `Owned` 分配。因此注入侧的线性
+    // 增长项仍只有「身份 + 请求等待节点 + retired 临时列表」，另加各循环 bump 的页；
+    // 全局侧只钉一个量级上限。
     //
     // # 基线为什么是 0 / 44（旧注释写的是 4 / 40，更早是 11 / 33、1 / 11）
     //
@@ -510,12 +512,12 @@ where
     // 全局 `Vec`），9 个 dock 的绑定 + 监听阶段全局分配从 11 降到 4、注入升到 40
     // （同一批分配换了归属，字节数基本不变）。
     //
-    // issue #1（删 sw-scope）之后的实测（tokio 装配，本机 2026-12-06）：
+    // issue #1（删 sw-scope）之后的实测（tokio 装配，本机 2026-12-06 / 07 重钉）：
     // - **全局侧 0 次**：连接级域的池页与 root 实体不再存在；上限保留 8 作护栏。
-    // - 注入侧 **44 次 / 96 720 B**：9 个 dock 的「身份节点 + 请求通道等待节点 +
-    //   retired 临时列表」（40 次）+ **4 次循环固定暂存**（main 的
-    //   `max_packet_size` 整帧缓冲与 `framed_message_len` message 缓冲、mux 的
-    //   `K_MAX_DATA_CHUNK` 搬出缓冲、demux 的 `max_packet_size` 载荷缓冲）。
+    // - 注入侧 **48 次 / 139 860 B**：9 个 dock 的「身份节点 + 请求通道等待节点 +
+    //   retired 临时列表」（40 次）+ **8 次 per-loop bump 页**（main / mux / demux 三个
+    //   scratch bump 的首页与大页；`465c854` 后固定暂存改从 bump 出，页内分配不再
+    //   逐次计入 backing 分配）。
     // - 连接级 arena 的首页在建连阶段分配（不是本阶段）：P8K `SegregatedFit` 首页
     //   backing **11 400 B** / 连接（含 3 208 B 页索引区），两连接合计 22 800 B；
     //   建连注入 32 次 / 90 240 B、全局 27 次 / 53 016 B（旧基线 30 次 / 66 416 B、
@@ -526,9 +528,9 @@ where
         bind_global.allocs_
     );
     assert_eq!(
-        bind_injected.allocs_, 44usize,
-        "9 个 dock（1 binding + 8 listener）实测 44 次注入分配（身份节点 + 请求通道\
-         等待节点 + retired 临时列表 + 4 个循环固定暂存），实际 {}",
+        bind_injected.allocs_, 48usize,
+        "9 个 dock（1 binding + 8 listener）实测 48 次注入分配（身份节点 + 请求通道\
+         等待节点 + retired 临时列表 + 8 次 per-loop bump 页），实际 {}",
         bind_injected.allocs_
     );
     // -- 阶段 3：建 K_CHANNELS 条子流（不含数据）；逐条打印注入分配的增量。
