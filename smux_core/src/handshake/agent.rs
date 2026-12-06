@@ -42,12 +42,12 @@ use crate::{
     handshake::{
         K_ACCEPT_MAGIC, K_CONFRM_MAGIC, K_INVITE_MAGIC, K_REJECT_MAGIC,
         codec_::{
-            FrameReader, K_DEFAULT_CHECKSUM,
+            FrameReader,
             basic_to_values_, basic_values_are_valid_,
             complete_invite_, complete_values_, confirm_matches_,
-            values_to_basic_, write_frame_,
+            values_to_basic_,
         },
-        error::{HandshakeError, from_read_frame_err_, from_write_frame_err_, map_write_err_},
+        error::{HandshakeError, from_read_frame_err_},
         opts::{
             K_BASIC_KEY_COUNT,
             BasicOpts, HandshakeOpts, NegotiationEntry, NegotiationKey,
@@ -250,103 +250,9 @@ where
     }
 }
 
-/// 把条目流交给协商器并等待结论。
-///
-/// 条目流由 [`FrameReader`] 的 [`TrAsyncIterator`] 实现提供：每产出一条就交给
-/// 协商器判断，因此条目是**边收边判**的。
-///
-/// 取消由 `cancel` 统一施加（符合 AGENTS.md 纪律 4）；读侧的取消另由读状态机
-/// 内部持有的令牌克隆在每次 `read_async` 上生效。
-async fn negotiate_async<'m, D, I, K>(
-    negotiator: &'m mut D,
-    entries: I,
-    cancel: K,
-) -> bool
-where
-    D: TrNegotiator,
-    I: TrAsyncIterator<Item = D::Entry<'m>> + 'm,
-    K: TrCancellationToken + 'm,
-{
-    negotiator
-        .should_accept_async(entries)
-        .may_cancel_with(cancel)
-        .await
-}
+mod io_;
 
-/// 把**刚才写出的握手帧**真的推出去（推完才继续下一步）。
-///
-/// # 为什么握手必须自己 flush
-///
-/// 写半边只需要 "能借段"，但"提交进环"不等于"字节已经上网"：
-///
-/// * 自驱动适配器（`try_new_local` / compio）背后有后台泵，本调用只是等它追上；
-/// * **按需适配器（`try_new`）背后没有人**——`write_async` 只在等空间的过程中顺带推
-///   上一轮的数据，因此**最后一段永远留在环里**。握手是"写完就等对端回执"的形态，
-///   一旦不 flush，`INVITE` 会永久停在环里，双方各自 park 在自己的读上（静默挂起）。
-///
-/// 本函数把这件事收进协议层：调用方因此可以自由选择 `try_new` 或 `try_new_local`，
-/// 不必为了"让握手帧出去"而被迫装配自驱动泵。
-///
-/// Flush out the handshake frame just written before awaiting the peer's reply;
-/// without this the last segment stays in the ring for caller-driven adapters.
-async fn flush_frame_async_<W, RE, K>(
-    tx: &mut W,
-    cancel: K,
-) -> Result<(), HandshakeError<RE, W::Err>>
-where
-    W: TrBuffFlush<u8>,
-    K: TrCancellationToken,
-{
-    tx.flush_async()
-        .may_cancel_with(cancel.child_token())
-        .await
-        .map_err(map_write_err_)
-}
-
-/// 编码并写出一个握手帧（默认 CRC-16/XMODEM）。
-///
-/// 写侧逐字段推进、边写边算校验，**不预成形整帧**。
-/// 写一帧并立即刷出（握手中请求 / 应答帧的公共前后缀）。
-async fn write_flush_frame_async_<W, RE, K>(
-    tx: &mut W,
-    magic: [u8; 4],
-    values: &[Option<usize>; K_BASIC_KEY_COUNT],
-    cancel: K,
-) -> Result<(), HandshakeError<RE, W::Err>>
-where
-    W: TrBuffWrite<u8> + TrBuffFlush<u8>,
-    K: TrCancellationToken,
-{
-    write_frame_async_(tx, magic, values, cancel.child_token()).await?;
-    flush_frame_async_(tx, cancel.child_token()).await
-}
-
-/// 静默回一条 `REJECT`：写失败也不改变调用方已经确定的本地错误结论。
-async fn send_reject_quietly_<W, RE, K>(
-    tx: &mut W,
-    empty: &[Option<usize>; K_BASIC_KEY_COUNT],
-    cancel: K,
-) where
-    W: TrBuffWrite<u8>,
-    K: TrCancellationToken,
-{
-    let _ = write_frame_async_::<W, K, RE>(tx, K_REJECT_MAGIC, empty, cancel).await;
-}
-
-async fn write_frame_async_<W, K, RE>(
-    tx: &mut W,
-    magic: [u8; 4],
-    values: &[Option<usize>; K_BASIC_KEY_COUNT],
-    cancel: K,
-) -> Result<(), HandshakeError<RE, W::Err>>
-where
-    W: TrBuffWrite<u8>,
-    K: TrCancellationToken,
-{
-    write_frame_(tx, magic, values, &K_DEFAULT_CHECKSUM, cancel.child_token())
-        .await
-        .map_err(from_write_frame_err_)
-}
+use io_::{negotiate_async, send_reject_quietly_, write_flush_frame_async_};
 
 /// 发起方状态机实现；对外经 [`HandshakeAgent::invite_async`] 使用。
 #[gen_may_cancel_future(HandshakeInvite, pub)]
@@ -537,8 +443,7 @@ where
     }
 
     // 5. 发送空 CONFRM。
-    write_frame_async_(&mut tx, K_CONFRM_MAGIC, &empty, cancel.child_token()).await?;
-    flush_frame_async_::<W, R::Err, _>(&mut tx, cancel).await?;
+    write_flush_frame_async_::<W, R::Err, _>(&mut tx, K_CONFRM_MAGIC, &empty, cancel).await?;
     Result::Ok(HandshakeDelivery {
         opts: HandshakeOpts { basic_opts: result },
         tx,
@@ -552,6 +457,7 @@ mod tests_ {
     use crate::x_deps::abs_buff::{SliceBuffRead, SliceBuffWrite, buffer::TrProducerState};
 
     use crate::connection::ring_::test_support_::make_test_channel_;
+    use crate::handshake::codec_::{K_DEFAULT_CHECKSUM, write_frame_};
 
     use super::*;
 
