@@ -1472,145 +1472,184 @@ async fn deliver_timer_action_<C, K>(
 {
     match action {
         TimerAction_::Idle => {}
-
         TimerAction_::Finalize {
             local_dock,
             remote_dock,
-        } => {
-            // 复用「应用丢弃发送半边」路径：置 `APP_TX_CLOSED`，写循环在发送环排空后
-            // 置 `TX_DRAINED`，再由本循环组 `CLOSE(FIN)`。
-            let owner = shared
-                .reg_()
-                .channel_owner_(*local_dock, *remote_dock, cancel.child_token())
-                .await;
-            if let Result::Ok(Option::Some(owner)) = owner {
-                let _ = owner.set_app_tx_closed_();
-                shared.reg_().raise_write_hint_(HINT_W_TX_CLOSED);
-            }
-        }
-
+        } => deliver_finalize_::<C, K>(shared, *local_dock, *remote_dock, cancel).await,
         TimerAction_::Pulse {
             local_dock,
             remote_dock,
             report,
-        } => {
-            // `PULSE` 与 `WINDOW_UPDATE` 共用「携带窗口通告」的形状：保活的同时把本端
-            // 接收窗口重同步一次（协议 §7.1）。可重建（下一 tick 会再到期），但这里
-            // 仍然入队而不是丢弃：入队才保证与同批的 CLOSE 保持 FIFO。
-            tick.push_(ControlFrame_::with_window_(
-                FrameKind::Pulse,
-                if report.is_reset() {
-                    flags::K_TOTAL_RESET
-                } else {
-                    0u8
-                },
-                *local_dock,
-                *remote_dock,
-                Option::Some((report.recv_total(), report.window())),
-            ));
-        }
-
+        } => deliver_pulse_::<C>(tick, *local_dock, *remote_dock, report),
         TimerAction_::Abort {
             local_dock,
             remote_dock,
-        } => {
-            let (local, remote) = (*local_dock, *remote_dock);
-            // 1. 先取状态句柄：身份一转宽限态就再也取不到了。
-            let owner = match shared
-                .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await
-            {
-                Result::Ok(owner) => owner,
-                Result::Err(_) => return,
-            };
-            // 2. **先**落宽限态：此后到达的在途帧一律静默丢弃。必须早于本地表动作，
-            //    否则读循环可能把在途数据帧判成「未知子流」而终止整条连接。
-            let _ = shared
-                .reg_()
-                .release_channel_(
-                    local,
-                    remote,
-                    shared.conn_clock_().now_millis_(),
-                    cancel.child_token(),
-                )
-                .await;
-            // 3. 两个方向都记成「协议收尾」：发送环里剩下的字节被主动放弃，接收方向
-            //    也不再收。`mark_released_` 让两侧循环摘本地表（绕过 `claim_release_`
-            //    的两方向判据——空闲超时本就没有「应用收尾」）。
-            if let Option::Some(owner) = owner {
-                owner.set_local_fin_sent_();
-                let _ = owner.claim_local_reset_();
-                owner.mark_released_();
-                owner.notify_both_progress_();
-                let now_millis = shared.conn_clock_().now_millis_();
-                shared.metrics_().on_channel_closed(
-                    local,
-                    remote,
-                    ChannelCloseReason::IdleTimeout,
-                    now_millis.saturating_sub(owner.created_millis_()),
-                );
-            }
-            // 4. 尽力告诉对端两个方向都收尾：`FIN` 关掉对端的接收方向、`RESET` 关掉
-            //    对端的发送方向，一条帧只能表达一个方向，因此发两条（FIFO 保证顺序）。
-            tick.push_(ControlFrame_::plain_(
-                FrameKind::Close,
-                flags::K_FIN,
-                local,
-                remote,
-            ));
-            tick.push_(ControlFrame_::plain_(
-                FrameKind::Close,
-                flags::K_RESET,
-                local,
-                remote,
-            ));
-            // 5. 本地两个循环各自摘表（事实位 `RELEASED`，提示只负责唤醒）。
-            shared.reg_().raise_write_hint_(HINT_W_RELEASED);
-            shared.reg_().raise_read_hint_(HINT_R_RELEASE);
-        }
-
+        } => deliver_abort_::<C, K>(shared, tick, *local_dock, *remote_dock, cancel).await,
         TimerAction_::RejectEstablish {
             local_dock,
             remote_dock,
-        } => {
-            let (local, remote) = (*local_dock, *remote_dock);
-            let owner = match shared
-                .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await
-            {
-                Result::Ok(owner) => owner,
-                Result::Err(_) => return,
-            };
-            // 对端此刻一定在等裁决，必须明确回 `REJECT` 把它放走。
-            tick.push_(ControlFrame_::plain_(
-                FrameKind::Reject,
-                0u8,
-                local,
-                remote,
-            ));
-            let _ = shared
-                .reg_()
-                .release_channel_(
-                    local,
-                    remote,
-                    shared.conn_clock_().now_millis_(),
-                    cancel.child_token(),
-                )
-                .await;
-            if let Option::Some(owner) = owner {
-                owner.set_establish_settled_();
-                owner.notify_establish_();
-                let now_millis = shared.conn_clock_().now_millis_();
-                shared.metrics_().on_channel_closed(
-                    local,
-                    remote,
-                    ChannelCloseReason::EstablishTimeout,
-                    now_millis.saturating_sub(owner.created_millis_()),
-                );
-            }
-        }
+        } => deliver_reject_establish_::<C, K>(shared, tick, *local_dock, *remote_dock, cancel).await,
+    }
+}
+
+/// `Finalize`：把「应用丢弃发送半边」记到身份上，交由写循环排空后发 `CLOSE(FIN)`。
+async fn deliver_finalize_<C, K>(
+    shared: &MuxShared_<C>,
+    local_dock: Dock,
+    remote_dock: Dock,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    // 复用「应用丢弃发送半边」路径：置 `APP_TX_CLOSED`，写循环在发送环排空后
+    // 置 `TX_DRAINED`，再由本循环组 `CLOSE(FIN)`。
+    let owner = shared
+        .reg_()
+        .channel_owner_(local_dock, remote_dock, cancel.child_token())
+        .await;
+    if let Result::Ok(Option::Some(owner)) = owner {
+        let _ = owner.set_app_tx_closed_();
+        shared.reg_().raise_write_hint_(HINT_W_TX_CLOSED);
+    }
+}
+
+/// `Pulse`：把保活 / 窗口重同步帧排进本轮 tick 缓冲。
+fn deliver_pulse_<C>(
+    tick: &mut MainTickStateOf_<C>,
+    local_dock: Dock,
+    remote_dock: Dock,
+    report: &WindowReport,
+) where
+    C: TrConnCfg,
+{
+    // `PULSE` 与 `WINDOW_UPDATE` 共用「携带窗口通告」的形状：保活的同时把本端
+    // 接收窗口重同步一次（协议 §7.1）。可重建（下一 tick 会再到期），但这里
+    // 仍然入队而不是丢弃：入队才保证与同批的 CLOSE 保持 FIFO。
+    tick.push_(ControlFrame_::with_window_(
+        FrameKind::Pulse,
+        if report.is_reset() {
+            flags::K_TOTAL_RESET
+        } else {
+            0u8
+        },
+        local_dock,
+        remote_dock,
+        Option::Some((report.recv_total(), report.window())),
+    ));
+}
+
+/// `Abort`：空闲超时 / 连接级失败牵连的子流——先落宽限态，再本地摘表并尽力通知对端。
+async fn deliver_abort_<C, K>(
+    shared: &MuxShared_<C>,
+    tick: &mut MainTickStateOf_<C>,
+    local: Dock,
+    remote: Dock,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    // 1. 先取状态句柄：身份一转宽限态就再也取不到了。
+    let owner = match shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await
+    {
+        Result::Ok(owner) => owner,
+        Result::Err(_) => return,
+    };
+    // 2. **先**落宽限态：此后到达的在途帧一律静默丢弃。必须早于本地表动作，
+    //    否则读循环可能把在途数据帧判成「未知子流」而终止整条连接。
+    let _ = shared
+        .reg_()
+        .release_channel_(
+            local,
+            remote,
+            shared.conn_clock_().now_millis_(),
+            cancel.child_token(),
+        )
+        .await;
+    // 3. 两个方向都记成「协议收尾」：发送环里剩下的字节被主动放弃，接收方向
+    //    也不再收。`mark_released_` 让两侧循环摘本地表（绕过 `claim_release_`
+    //    的两方向判据——空闲超时本就没有「应用收尾」）。
+    if let Option::Some(owner) = owner {
+        owner.set_local_fin_sent_();
+        let _ = owner.claim_local_reset_();
+        owner.mark_released_();
+        owner.notify_both_progress_();
+        let now_millis = shared.conn_clock_().now_millis_();
+        shared.metrics_().on_channel_closed(
+            local,
+            remote,
+            ChannelCloseReason::IdleTimeout,
+            now_millis.saturating_sub(owner.created_millis_()),
+        );
+    }
+    // 4. 尽力告诉对端两个方向都收尾：`FIN` 关掉对端的接收方向、`RESET` 关掉
+    //    对端的发送方向，一条帧只能表达一个方向，因此发两条（FIFO 保证顺序）。
+    tick.push_(ControlFrame_::plain_(
+        FrameKind::Close,
+        flags::K_FIN,
+        local,
+        remote,
+    ));
+    tick.push_(ControlFrame_::plain_(
+        FrameKind::Close,
+        flags::K_RESET,
+        local,
+        remote,
+    ));
+    // 5. 本地两个循环各自摘表（事实位 `RELEASED`，提示只负责唤醒）。
+    shared.reg_().raise_write_hint_(HINT_W_RELEASED);
+    shared.reg_().raise_read_hint_(HINT_R_RELEASE);
+}
+
+/// `RejectEstablish`：建流未裁决即超时——回 `REJECT` 放走对端，再释放身份。
+async fn deliver_reject_establish_<C, K>(
+    shared: &MuxShared_<C>,
+    tick: &mut MainTickStateOf_<C>,
+    local: Dock,
+    remote: Dock,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let owner = match shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await
+    {
+        Result::Ok(owner) => owner,
+        Result::Err(_) => return,
+    };
+    // 对端此刻一定在等裁决，必须明确回 `REJECT` 把它放走。
+    tick.push_(ControlFrame_::plain_(
+        FrameKind::Reject,
+        0u8,
+        local,
+        remote,
+    ));
+    let _ = shared
+        .reg_()
+        .release_channel_(
+            local,
+            remote,
+            shared.conn_clock_().now_millis_(),
+            cancel.child_token(),
+        )
+        .await;
+    if let Option::Some(owner) = owner {
+        owner.set_establish_settled_();
+        owner.notify_establish_();
+        let now_millis = shared.conn_clock_().now_millis_();
+        shared.metrics_().on_channel_closed(
+            local,
+            remote,
+            ChannelCloseReason::EstablishTimeout,
+            now_millis.saturating_sub(owner.created_millis_()),
+        );
     }
 }
 
