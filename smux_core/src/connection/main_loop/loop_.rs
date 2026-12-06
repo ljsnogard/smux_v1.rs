@@ -11,14 +11,20 @@
 //! 公共报文子流的 RX / TX（P2）与 tick（P5）尚未接线；park 点已经按设计稿 §6.1
 //! 的形状保留「请求 / 提示 / 取消」三类唤醒源，后续加 ring 时只需再加一个 poll 分支。
 
-use core::{future::poll_fn, pin::pin, task::Poll};
+use core::{
+    future::poll_fn,
+    pin::pin,
+    task::Poll,
+};
 
 use abs_cancel::{NonCancellableToken, TrCancellationToken};
 use abs_smux::dock::TrDock;
+use bumplist_alloc::{BumpListAlloc, PageSize};
 use mm_ptr::Owned;
 
 use crate::{
     connection::{
+        self as conn,
         Dock, FrameHeader, FrameKind, MuxError, ReadOutgoingErr_, ReserveErr_, TrConnCfg,
         control_state_::ControlState_,
         flags,
@@ -157,7 +163,7 @@ where
 }
 
 /// `MainTickState_` 在连接级泛型 `C` 下的别名（状态里的完成源要 `C` 的分配器配置）。
-pub(crate) type MainTickStateOf_<C> = MainTickState_<crate::connection::ConnAllocCfg_<C>>;
+pub(crate) type MainTickStateOf_<C> = MainTickState_<conn::ConnAllocCfg_<C>>;
 
 /// `main_loop` 的 park 点被唤醒的原因。
 enum MainWake_<C>
@@ -181,7 +187,7 @@ where
 /// 等待。
 pub(crate) async fn main_loop_async_<C, K>(
     shared: MuxShared_<C>,
-    ctl: ControlState_<crate::connection::ConnAllocCfg_<C>>,
+    ctl: ControlState_<conn::ConnAllocCfg_<C>>,
     mut public_tx_w: BufferedTx,
     mut public_rx_r: BufferedRx,
     cancel: K,
@@ -189,15 +195,17 @@ pub(crate) async fn main_loop_async_<C, K>(
     C: TrConnCfg,
     K: TrCancellationToken,
 {
+    let bump = {
+        let alloc = shared.reg_().registry_alloc_();
+        BumpListAlloc::new_in(alloc, PageSize::P4K).expect("PageSize::P4K should ok for BumpListAlloc.")
+    };
     // 公共 RX 的整帧暂存：连接一次分配，容量就是一个最大帧。走注入的结构分配器
     // （`Owned<[u8], RegistryAlloc>`，**同步**分配），不再依赖临时对象域。
     // 零初始化只是为了拿到已初始化的 `[u8]`；暂存内容随后会被整帧覆盖。
-    let Result::Ok(mut rx_scratch) = Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
+    let Result::Ok(mut rx_scratch) = Owned::<[u8], _>::try_new_slice(
         shared.max_packet_size_(),
-        |_i, slot| {
-            slot.write(0u8);
-        },
-        shared.reg_().registry_alloc_(),
+        |_i, slot| { slot.write(0u8); },
+        &bump,
     ) else {
         exit_(&ctl);
         return;
@@ -210,14 +218,12 @@ pub(crate) async fn main_loop_async_<C, K>(
     // 缓冲装的是**分块编码**（`*chunk + 0x0000`）：比内容多出每块 2 字节前缀与 2
     // 字节终止块；空 message 也占 2 字节。
     let msg_framed_cap =
-        crate::connection::public_channel_::PublicChunkIo_::framed_message_len_(msg_cap);
+        conn::public_channel_::PublicChunkIo_::framed_message_len_(msg_cap);
     // `cap == 0` 时仍分配 1 字节，避免零长度布局。
-    let Result::Ok(mut msg_buf) = Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
+    let Result::Ok(mut msg_buf) = Owned::<[u8], _>::try_new_slice(
         msg_framed_cap.max(1usize),
-        |_i, slot| {
-            slot.write(0u8);
-        },
-        shared.reg_().registry_alloc_(),
+        |_i, slot| { slot.write(0u8); },
+        &bump,
     ) else {
         exit_(&ctl);
         return;
@@ -297,7 +303,7 @@ pub(crate) async fn main_loop_async_<C, K>(
 )]
 pub(crate) async fn main_step_<C, K>(
     shared: &MuxShared_<C>,
-    ctl: &ControlState_<crate::connection::ConnAllocCfg_<C>>,
+    ctl: &ControlState_<conn::ConnAllocCfg_<C>>,
     public_tx_w: &mut BufferedTx,
     public_rx_r: &mut BufferedRx,
     rx_scratch: &mut [u8],
@@ -406,7 +412,7 @@ async fn handle_request_<C, K>(
     shared: &MuxShared_<C>,
     public_tx_w: &mut BufferedTx,
     tick: &mut MainTickStateOf_<C>,
-    request: MainLoopRequest_<crate::connection::ConnAllocCfg_<C>>,
+    request: MainLoopRequest_<conn::ConnAllocCfg_<C>>,
     msg_buf: &mut [u8],
     cancel: &K,
 )
@@ -524,7 +530,7 @@ where
             // 通道，`TgAttach` 事件因此彻底删除）。inbox 满时按背压等空位——环半部是
             // 一次性资源，不能丢。
             let write_ok = match shared.reg_().try_push_write_attach_(
-                crate::connection::signal_::WriteAttach_::new_tg_(
+                conn::signal_::WriteAttach_::new_tg_(
                     local_dock,
                     owner.clone(),
                     reader_,
@@ -539,7 +545,7 @@ where
             };
             let read_ok = write_ok
                 && match shared.reg_().try_push_read_attach_(
-                    crate::connection::signal_::ReadAttach_::new_tg_(
+                    conn::signal_::ReadAttach_::new_tg_(
                         local_dock,
                         owner.clone(),
                         writer_,
@@ -795,7 +801,7 @@ where
 async fn handle_close_request_<C>(
     shared: &MuxShared_<C>,
     tick: &mut MainTickStateOf_<C>,
-    reply: TcsReply_<crate::connection::ConnAllocCfg_<C>>,
+    reply: TcsReply_<conn::ConnAllocCfg_<C>>,
 ) where
     C: TrConnCfg,
 {
@@ -806,7 +812,7 @@ async fn handle_close_request_<C>(
             .enter_waiting_close_(shared.conn_clock_().now_millis_());
         shared
             .control_()
-            .raise_main_hint_(crate::connection::HINT_MAIN_TIMER);
+            .raise_main_hint_(conn::HINT_MAIN_TIMER);
         return;
     }
     // 连接已经失败：没有「优雅」可言，直接如实答复 false。
@@ -822,7 +828,7 @@ async fn handle_close_request_<C>(
     // 立刻来一轮 tick：关闭点上本来就没有活跃子流时，不必等下一个期限。
     shared
         .control_()
-        .raise_main_hint_(crate::connection::HINT_MAIN_TIMER);
+        .raise_main_hint_(conn::HINT_MAIN_TIMER);
 }
 
 /// park 到「有请求 / 有提示 / 取消」之一。
@@ -830,9 +836,9 @@ async fn handle_close_request_<C>(
 /// 返回 `None` 表示连接正在收尾（取消令牌触发，或请求队列被关闭）。
 async fn park_main_<C, K>(
     shared: &MuxShared_<C>,
-    ctl: &ControlState_<crate::connection::ConnAllocCfg_<C>>,
+    ctl: &ControlState_<conn::ConnAllocCfg_<C>>,
     cancel: &K,
-) -> Option<MainWake_<crate::connection::ConnAllocCfg_<C>>>
+) -> Option<MainWake_<conn::ConnAllocCfg_<C>>>
 where
     C: TrConnCfg,
     K: TrCancellationToken,
@@ -844,7 +850,7 @@ where
     let mut request_fut = pin!(core::future::IntoFuture::into_future(
         ctl.recv_request_async_()
     ));
-    let mut taken: Option<MainWake_<crate::connection::ConnAllocCfg_<C>>> = None;
+    let mut taken: Option<MainWake_<conn::ConnAllocCfg_<C>>> = None;
     poll_fn(|cx| {
         if core::future::Future::poll(cancel_fut.as_mut(), cx).is_ready() {
             return Poll::Ready(());
@@ -1734,10 +1740,14 @@ mod tests_ {
     use mm_ptr::Owned;
 
     use super::{
-        main_step_, park_main_, try_read_public_frame_, MainPublicRead_, MainTickStateOf_, MainWake_,
+        main_step_,
+        park_main_,
+        try_read_public_frame_,
+        MainPublicRead_, MainTickStateOf_, MainWake_,
     };
     use crate::{
         connection::{
+            self as conn,
             main_loop::{MainLoopReply_, MainLoopRequest_},
             ring_::{new_buffered_channel, BufferedRx, BufferedTx},
             session_::MuxShared_,
@@ -1772,7 +1782,7 @@ mod tests_ {
     fn bind_through_step_(
         conn: &MuxConnection<TestMuxConfig_>,
         shared: &MuxShared_<TestMuxConfig_>,
-        ctl: &ControlState_<crate::connection::SingleConnAllocCfg>,
+        ctl: &ControlState_<conn::SingleConnAllocCfg>,
         tx_w: &mut BufferedTx,
         rx_r: &mut BufferedRx,
         scratch: &mut [u8],
