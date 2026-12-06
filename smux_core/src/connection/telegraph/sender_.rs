@@ -1,5 +1,5 @@
 use abs_buff::{Demand, TrBuffTryWrite, TrBuffWrite};
-use abs_cancel::TrCancellationToken;
+use abs_cancel::{NonCancellableToken, TrCancellationToken};
 use abs_smux::telegraph::TrDatagramSender;
 use anylr::SomeOf;
 use buffex::ring::ProducerError;
@@ -10,6 +10,7 @@ use crate::{
         Dock, MuxConnection, TrConnCfg,
         ring_::BufferedTx,
     },
+    wire_io_::{CursorError, write_all_async_},
     x_deps::{abs_buff, abs_cancel, anylr, gen_mcf2},
 };
 use super::{
@@ -84,31 +85,15 @@ where
     /// assert_eq!(len, 5);
     /// ```
     pub async fn write_all(&mut self, bytes: &[u8]) -> Result<(), ProducerError<usize>> {
-        let mut offset = 0usize;
-        while offset < bytes.len() {
-            let demand = Demand::at_least(1usize);
-            let mut outcome = TrBuffWrite::write_async(self, &demand).await;
-            let put = match outcome.as_mut().pick_left() {
-                // 借出的写段可能为空：旧 `as_segm_mut()` 对空段返回空子段（写入 0），
-                // 新 API 用 `None` 表达同一情况，因此按写入 0 交给下面的检查收尾。
-                Option::Some(segm) => match segm.first_segm_mut() {
-                    Option::Some(mut child) => child.clone_items_from_buff(&bytes[offset..]),
-                    Option::None => 0usize,
-                },
-                Option::None => {
-                    return Result::Err(match outcome.pick_right() {
-                        Option::Some(err) => err,
-                        Option::None => ProducerError::Closing,
-                    });
-                }
-            };
-            debug_assert!(put > 0usize, "借出的空段不可能写进 0 字节");
-            if put == 0usize {
-                return Result::Err(ProducerError::Closing);
-            }
-            offset += put;
+        // 与 `channel_half::ChannelTx::write_all` 共用 `wire_io_` 的「借段 → 写前缀 →
+        // 推进 offset」循环；取消语义是 future 的 drop（无外部取消令牌）。
+        match write_all_async_(self, bytes, NonCancellableToken::new()).await {
+            Result::Ok(()) => Result::Ok(()),
+            Result::Err(CursorError::Write(err)) => Result::Err(err),
+            Result::Err(CursorError::PeerClosed) => Result::Err(ProducerError::Closing),
+            // 写路径不会产生读错误；防御性按「环不可用」收尾。
+            Result::Err(CursorError::Read(())) => Result::Err(ProducerError::Closing),
         }
-        Result::Ok(())
     }
 }
 

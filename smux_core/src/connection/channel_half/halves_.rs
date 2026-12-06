@@ -45,7 +45,7 @@ use abs_buff::{
     TrBuffWrite, TrBuffTryWrite,
     buffer::{TrConsumerState, TrProducerState},
 };
-use abs_cancel::TrCancellationToken;
+use abs_cancel::{NonCancellableToken, TrCancellationToken};
 use abs_smux::chan::{TrChannelHalf, TrChannelRx, TrChannelTx};
 use anylr::SomeOf;
 use buffex::ring::{ConsumerError, ProducerError};
@@ -59,6 +59,7 @@ use crate::{
         session_, signal_,
     },
     flow_ctrl,
+    wire_io_::{CursorError, write_all_async_},
     x_deps::{abs_buff, abs_cancel, abs_smux, anylr, buffex, gen_mcf2},
 };
 
@@ -228,34 +229,16 @@ where
         &mut self,
         bytes: &[u8],
     ) -> Result<(), ProducerError<usize>> {
-        let mut offset = 0usize;
-        while offset < bytes.len() {
-            // 下限只用 1：环容量再小也满足（见 `wire_io_` 同款说明）。
-            let demand = Demand::at_least(1usize);
-            let mut outcome = TrBuffWrite::write_async(self, &demand).await;
-            let put = match outcome.as_mut().pick_left() {
-                // 借出的写段可能为空：旧 `as_segm_mut()` 对空段返回空子段（写入 0），
-                // 新 API 用 `None` 表达同一情况，因此按写入 0 交给下面的检查收尾。
-                Option::Some(segm) => match segm.first_segm_mut() {
-                    Option::Some(mut child) => child.clone_items_from_buff(&bytes[offset..]),
-                    Option::None => 0usize,
-                },
-                Option::None => {
-                    return Result::Err(match outcome.pick_right() {
-                        Option::Some(err) => err,
-                        // 既没有段也没有错误：环已不可用。
-                        Option::None => ProducerError::Closing,
-                    });
-                }
-            };
-            // 借出的段至少有一格空闲，而 `bytes[offset..]` 非空，因此 `put >= 1`。
-            debug_assert!(put > 0usize, "借出的空段不可能写进 0 字节");
-            if put == 0usize {
-                return Result::Err(ProducerError::Closing);
-            }
-            offset += put;
+        // 与 `telegraph::Sender::write_all` 共用 `wire_io_` 的「借段 → 写前缀 →
+        // 推进 offset」循环，不再各抄一份。这里没有外部取消令牌：取消语义仍是
+        // future 的 drop，`NonCancellableToken` 只表示「不额外取消」。
+        match write_all_async_(self, bytes, NonCancellableToken::new()).await {
+            Result::Ok(()) => Result::Ok(()),
+            Result::Err(CursorError::Write(err)) => Result::Err(err),
+            Result::Err(CursorError::PeerClosed) => Result::Err(ProducerError::Closing),
+            // 写路径不会产生读错误；防御性按「环不可用」收尾。
+            Result::Err(CursorError::Read(())) => Result::Err(ProducerError::Closing),
         }
-        Result::Ok(())
     }
 
     /// 本条子流**为什么停下来**（若它不是被对端正常关闭的）。
