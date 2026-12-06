@@ -30,16 +30,16 @@ publish = false
 [dependencies]
 # `smux_v1` 的三个运行时 feature 与 `abs_art-facade` 的后端选择由本 crate 的 `rt-*`
 # feature 转发，因此这里必须关掉它的缺省（compio）后端。
-smux_v1 = { path = "../smux_v1", default-features = false }
+smux_core = { path = "../smux_core", default-features = false }
 
 # 三个运行时的 socket ↔ 环适配器。**必须与 `smux_v1` 依赖图上那份 git spec 逐字相同**
 # （同 URL、同 branch/缺省分支）：否则 Cargo 会把同名的 crate 当成两个 source 各检出
 # 一份代码，`abs_buff` 的段类型随之出现「同名不同源」，编译期直接对不上。
 # 三者都是**可选**依赖：一次构建只接通一个后端，另两个不进编译单元（也因此不需要
 # 为了它们的存在而妥协 feature 组合）。
-buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
-buffex_smol_adapt   = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
-buffex_tokio_adapt  = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
+buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
+buffex_smol_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
+buffex_tokio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
 
 # 场景并发一律用与运行时无关的组合子（`join_all` / `join!` / `select!`）：compio 的
 # socket 半边是 `!Send`，`spawn` 不可用。
@@ -66,9 +66,9 @@ default = ["rt-compio"]
 # 每个 feature 恰好接通「一个运行时 + 它那一个适配器 + smux_v1 的对应后端」。
 # 不打开 `smux_v1/metrics`：本 bench 用零开销的 `NoMetrics`，让两条被测路径不被
 # 采集开销污染（理由见 `src/cfg.rs` 的模块文档）。
-rt-tokio  = ["dep:tokio", "dep:buffex_tokio_adapt", "smux_v1/test-tokio-runtime"]
-rt-compio = ["dep:compio", "dep:buffex_compio_adapt", "smux_v1/test-compio-runtime"]
-rt-smol   = ["dep:async-net", "dep:smol", "dep:buffex_smol_adapt", "smux_v1/test-smol-runtime"]
+rt-tokio  = ["dep:tokio", "dep:buffex_tokio_adapt", "smux_core/test-tokio-runtime"]
+rt-compio = ["dep:compio", "dep:buffex_compio_adapt", "smux_core/test-compio-runtime"]
+rt-smol   = ["dep:async-net", "dep:smol", "dep:buffex_smol_adapt", "smux_core/test-smol-runtime"]
 
 # crate 名与 bin 名都是下划线形式，nightly cargo 的 kebab-case 命名 lint 在这里纯属噪音。
 [lints.cargo]
@@ -96,9 +96,9 @@ required-features = ["rt-smol"]
 # 那批改动尚未推到 gitee。为了让本地能编译、跑测试，这里把 `buffex*` 依赖临时指向
 # 本机同级检出 `../buffex.rs`。上游推送后删除本节并执行：
 #   cargo update -p buffex -p buffex_tokio_adapt -p buffex_smol_adapt -p buffex_compio_adapt
-# [patch."https://gitee.com/lino_snsalias/buffex.rs.git"]
-# abs_buff = { path = "../../buffex.rs/abs_buff" }
-# buffex = { path = "../../buffex.rs/buffex" }
-# buffex_tokio_adapt = { path = "../../buffex.rs/buffex_tokio_adapt" }
-# buffex_smol_adapt = { path = "../../buffex.rs/buffex_smol_adapt" }
-# buffex_compio_adapt = { path = "../../buffex.rs/buffex_compio_adapt" }
+[patch."https://gitee.com/lino_snsalias/buffex.rs.git"]
+abs_buff = { path = "../../buffex.rs/abs_buff" }
+buffex = { path = "../../buffex.rs/buffex" }
+buffex_tokio_adapt = { path = "../../buffex.rs/buffex_tokio_adapt" }
+buffex_smol_adapt = { path = "../../buffex.rs/buffex_smol_adapt" }
+buffex_compio_adapt = { path = "../../buffex.rs/buffex_compio_adapt" }

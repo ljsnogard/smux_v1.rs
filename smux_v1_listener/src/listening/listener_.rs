@@ -38,7 +38,7 @@
 //! 这两件事**不共用**一个令牌，因此 listener 的类型上也没有令牌参数：
 //!
 //! - **单次等待的取消**：`next_async` 交出的 future 自身实现
-//!   [`TrMayCancel`](smux_v1::x_deps::abs_cancel::TrMayCancel)，调用方在**每一次**等待上
+//!   [`TrMayCancel`](smux_core::x_deps::abs_cancel::TrMayCancel)，调用方在**每一次**等待上
 //!   用 `may_cancel_with(token)` 施加自己的令牌。取消只结束这一次等待
 //!   （[`SmuxListenerError::Cancelled`]）：listener 仍然可用，已经排进队列的连接不会丢，
 //!   下一次调用立刻把它取出来。
@@ -69,7 +69,7 @@ use abs_art::{TrJoinHandle, TrLocalScope};
 use abs_buff::{TrBuffRead, TrBuffWrite};
 use abs_cancel::{NonCancellableToken, TrCancellationToken, TrMayCancel};
 use abs_async_iter::TrAsyncIterator;
-use smux_v1::{
+use smux_core::{
     connection::{MuxConnection, TrConnCfg},
     handshake::agent::HandshakeAgent,
     x_deps::{abs_art, abs_buff, abs_cancel},
@@ -313,7 +313,7 @@ impl Drop for TaskGuard_ {
 /// 由登记表 [`TaskSet_`] 回答：投递前加一，任务体退出时（经 [`TaskGuard_`]）减一，
 /// 减到零唤醒 [`SmuxListener::close_async`] 的等待者。
 ///
-/// [`TrJoinHandle::detach`]: smux_v1::x_deps::abs_art::TrJoinHandle::detach
+/// [`TrJoinHandle::detach`]: smux_core::x_deps::abs_art::TrJoinHandle::detach
 fn spawn_task_<S, F>(scope: &S, set_: &Arc<TaskSet_>, slot: bool, body: F)
 where
     S: TrLocalScope,

@@ -1,7 +1,7 @@
 use compio::net::{
     TcpListener as CompioTcpListener, TcpStream as CompioTcpStream,
 };
-use smux_v1::connection::TrConnCfg;
+use smux_core::connection::TrConnCfg;
 
 use crate::config::{AcceptOutput, InboundError, TrInbound};
 

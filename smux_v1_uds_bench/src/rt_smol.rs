@@ -21,7 +21,7 @@ use std::process::ExitCode;
 
 use buffex_smol_adapt::DefaultAllocConfig;
 use async_net::unix::{UnixListener, UnixStream};
-use smux_v1::{
+use smux_core::{
     connection::{ChannelListener, Dock, DockBinding, MuxConnection},
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},
@@ -58,7 +58,7 @@ pub struct SmolEnv {
 impl SmolEnv {
     /// 取当前运行时值与作用域。
     pub fn current() -> Self {
-        let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         let scope = rt.local_scope();
         SmolEnv { rt_: rt, scope_: scope }
     }
@@ -144,17 +144,17 @@ impl CaseEnv for SmolEnv {
             .bindings
             .last_mut()
             .ok_or_else(|| "子流 binding 集合为空（内部错误）".to_string())?;
-        let mut invitation: &[u8] = &[];
+        let invitation: &[u8] = &[];
         let mut handle = binding
-            .open_channel_async(Dock::new(K_SERVICE_DOCK), &mut invitation)
+            .open_channel_async(Dock::new(K_SERVICE_DOCK), invitation)
             .await
             .map_err(|err| format!("发起子流失败：{err}"))?;
         if let Some(reason) = handle.abort_reason() {
             return Err(format!("子流建流即被中止：{reason:?}"));
         }
-        let mut empty: &mut [u8] = &mut [];
+        let empty: &[u8] = &[];
         let (tx, rx): (ChanTx, ChanRx) = handle
-            .accept_async(&mut empty, RingPrepare::new(ring_cap))
+            .accept_async(empty, RingPrepare::new(ring_cap))
             .await
             .map_err(|err| format!("裁决子流失败：{err}"))?;
         Ok((rx, tx))
@@ -172,9 +172,9 @@ impl CaseEnv for SmolEnv {
         if let Some(reason) = handle.abort_reason() {
             return Err(format!("入向子流建流即被中止：{reason:?}"));
         }
-        let mut empty: &mut [u8] = &mut [];
+        let empty: &[u8] = &[];
         let (tx, rx): (ChanTx, ChanRx) = handle
-            .accept_async(&mut empty, RingPrepare::new(ring_cap))
+            .accept_async(empty, RingPrepare::new(ring_cap))
             .await
             .map_err(|err| format!("裁决入向子流失败：{err}"))?;
         Ok((rx, tx))
@@ -282,7 +282,7 @@ pub fn run_blocking() -> ExitCode {
     let runtime = cli_::K_COMPILED_RUNTIME;
     // 自检要在后端上下文里做，因此借 `Drive::drive` 跑一遍。
     let checked = <crate::DriveHere as Drive>::drive(async {
-        let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         crate::assert_runtime(&rt, runtime)?;
         crate::assert_runtime(&rt, plan.runtime)?;
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
@@ -317,7 +317,7 @@ impl Drive for crate::DriveHere {
     {
         // **不再建运行时**：smol 的本地队列是本线程 `thread_local!` 里的执行器，
         // 由 `drive`（`block_on`）驱动；这里只把用例体交给 `run_until`。
-        let rt_value: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt_value: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         let scope = rt_value.local_scope();
         Ok(scope.run_until(body(&rt_value, &scope)).await)
     }
@@ -327,7 +327,7 @@ impl Drive for crate::DriveHere {
         F: core::future::Future,
     {
         // 每个跑器线程自己的本地队列；`block_on` 期间 `run_until` 把队列一起推进。
-        let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         let scope = rt.local_scope();
         Ok(smol::block_on(scope.run_until(future)))
     }
@@ -337,7 +337,7 @@ impl Drive for crate::DriveHere {
         F: core::future::Future + 'static,
     {
         // 汇总层已在 `drive` 的 `block_on` 里，这里用本线程的 `run_until` 驱动用例。
-        let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         let scope = rt.local_scope();
         scope.run_until(future).await
     }
@@ -374,13 +374,13 @@ mod tests {
         let got = <crate::DriveHere as Drive>::drive(
             <crate::DriveHere as Drive>::with_scope(|rt, _scope| {
                 Box::pin(async move {
-                    smux_v1::x_deps::abs_art::TrAsyncRuntime::about(rt)
+                    smux_core::x_deps::abs_art::TrAsyncRuntime::about(rt)
                 })
             }),
         );
         let tag = got
             .expect("驱动应当成功")
             .expect("应当给出运行时值");
-        assert_eq!(tag, smux_v1::x_deps::RuntimeTag::Smol);
+        assert_eq!(tag, smux_core::x_deps::RuntimeTag::Smol);
     }
 }

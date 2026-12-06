@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use std::{sync::Arc, thread, time::Duration};
 
 use abs_cancel::{CancelledToken, NonCancellableToken};
-use smux_v1::x_deps::abs_cancel;
+use smux_core::x_deps::abs_cancel;
 
 use super::queue_::{Full_, RingQueue_};
 

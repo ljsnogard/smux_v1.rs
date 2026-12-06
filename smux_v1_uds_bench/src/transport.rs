@@ -23,12 +23,12 @@
 
 use core::mem::MaybeUninit;
 
-use smux_v1::x_deps::abs_buff::{
+use smux_core::x_deps::abs_buff::{
     Demand, TrBuffRead, TrBuffWrite,
-    buffer::{TrBuffSegmMut, TrBuffSegmRef, TrBuffSegmView},
+    buffer::{TrSegmMut, TrSegmRef, TrSegmView},
     error::{ReadErrTag, TrTaggedError},
 };
-use smux_v1::x_deps::{
+use smux_core::x_deps::{
     abs_smux::chan::{RingBuffAlloc, TrPrepareRing},
     mm_ptr::{Owned, x_deps::abs_mm::CoreAlloc},
 };
@@ -83,7 +83,13 @@ where
         {
             match outcome.as_mut().pick_left() {
                 Option::Some(segm) => {
-                    put = segm.as_segm_mut().clone_items_from_buff(&bytes[offset..]);
+                    put = match segm.first_segm_mut() {
+                        Option::Some(mut child) => {
+                            child.clone_items_from_buff(&bytes[offset..])
+                        }
+                        // 空段：按写入 0 处理，下面报 `WriteZero`。
+                        Option::None => 0usize,
+                    };
                 }
                 Option::None => {
                     let err = outcome
@@ -124,19 +130,24 @@ where
         {
             match outcome.as_mut().pick_left() {
                 Option::Some(segm) => {
-                    let mut child = segm.as_segm_ref();
-                    let limit = core::cmp::min(rest, child.least_count());
-                    let dst = &mut out[offset..offset + limit];
-                    // SAFETY: `MaybeUninit<u8>` 与 `u8` 布局相同、对齐相同（都是 1），
-                    // 且 `dst` 是本函数独占的可写切片；`move_items_to_buff` 只会写入
-                    // 其中已初始化的前缀（返回值给出长度）。
-                    let uninit = unsafe {
-                        core::slice::from_raw_parts_mut(
-                            dst.as_mut_ptr() as *mut MaybeUninit<u8>,
-                            dst.len(),
-                        )
+                    // 空段：没有可搬运的数据，按 0 字节处理（下面报提前结束）。
+                    got = match segm.first_segm_ref() {
+                        Option::Some(mut child) => {
+                            let limit = core::cmp::min(rest, child.least_count());
+                            let dst = &mut out[offset..offset + limit];
+                            // SAFETY: `MaybeUninit<u8>` 与 `u8` 布局相同、对齐相同（都是 1），
+                            // 且 `dst` 是本函数独占的可写切片；`move_items_to_buff` 只会写入
+                            // 其中已初始化的前缀（返回值给出长度）。
+                            let uninit = unsafe {
+                                core::slice::from_raw_parts_mut(
+                                    dst.as_mut_ptr() as *mut MaybeUninit<u8>,
+                                    dst.len(),
+                                )
+                            };
+                            unsafe { child.move_items_to_buff(uninit) }
+                        }
+                        Option::None => 0usize,
                     };
-                    got = unsafe { child.move_items_to_buff(uninit) };
                 }
                 Option::None => {
                     let err = outcome

@@ -24,11 +24,11 @@ use std::time::Instant;
 
 use abs_buff::{
     Demand,
-    buffer::{TrBuffSegmRef, TrBuffSegmView},
+    buffer::{TrSegmRef, TrSegmView},
 };
 use futures::future::join_all;
-use smux_v1::x_deps::abs_buff;
-use smux_v1::{
+use smux_core::x_deps::abs_buff;
+use smux_core::{
     connection::{ChannelRx, ChannelTx, Dock, DockBinding, MuxConnection, Receiver, Sender},
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},
@@ -268,18 +268,18 @@ pub async fn run_phase(
         for i in 0..params.streams {
             let local = Dock::new(params.base_dock + i as u32);
             let mut binding = conn.bind_async(local).await?;
-            let mut invitation: &[u8] = &[];
+            let invitation: &[u8] = &[];
             crate::trace_!("子流 {i}：开始 open");
             let mut handle = binding
-                .open_channel_async(Dock::new(params.service_dock), &mut invitation)
+                .open_channel_async(Dock::new(params.service_dock), invitation)
                 .await?;
             crate::trace_!("子流 {i}：open 返回，开始 accept");
             if let Some(reason) = handle.abort_reason() {
                 failures.push(format!("子流 {i} 建流即被中止：{reason:?}"));
             }
-            let mut empty: &mut [u8] = &mut [];
+            let empty: &[u8] = &[];
             let (tx, rx) = handle
-                .accept_async(&mut empty, RingPrepare::new(params.ring_cap))
+                .accept_async(empty, RingPrepare::new(params.ring_cap))
                 .await?;
             crate::trace_!("子流 {i}：accept 返回（已裁决）");
             channels.push((i as u64, tx, rx));
@@ -310,10 +310,10 @@ pub async fn run_phase(
             if let Some(reason) = handle.abort_reason() {
                 failures.push(format!("子流 dock={raw} 建流即被中止：{reason:?}"));
             }
-            let mut empty: &mut [u8] = &mut [];
+            let empty: &[u8] = &[];
             crate::trace_!("子流 remote_dock={raw}：开始 accept");
             let (tx, rx) = handle
-                .accept_async(&mut empty, RingPrepare::new(params.ring_cap))
+                .accept_async(empty, RingPrepare::new(params.ring_cap))
                 .await?;
             crate::trace_!("子流 remote_dock={raw}：accept 返回");
             channels.push((raw - base, tx, rx));
@@ -413,7 +413,7 @@ pub async fn run_phase(
 /// 写成别名是为了让「取远端地址」在调用点能**点名** `Cfg`：`RecvDatagram` 对**任意**
 /// `C: TrConnCfg` 都实现 `TrRecvDatagram`，因此 `dg.remote_dock()` 的 `C` 无法从实参
 /// 推断。
-type TgDataGram<'f> = <Receiver<Cfg> as TrDatagramRecver<Cfg>>::DataGram<'f>;
+type TgDataGram<'f> = <Receiver<Cfg> as TrDatagramRecver<Cfg, u8>>::DataGram<'f>;
 
 /// 已经开启、尚未开始收发的 telegraph 端点（一侧）。
 struct TgEndpoints_ {
@@ -674,16 +674,16 @@ async fn recv_telegram_(rx: &mut Receiver<Cfg>) -> Result<(Dock, Vec<u8>), Strin
         .recv_async()
         .await
         .map_err(|err| format!("telegraph 接收失败：{err}"))?;
-    let remote = <TgDataGram<'_> as TrRecvDatagram<Cfg>>::remote_dock(&datagram);
+    let remote = <TgDataGram<'_> as TrRecvDatagram<Cfg, u8>>::remote_dock(&datagram);
     let len = datagram.least_count();
     let mut raw = vec![MaybeUninit::<u8>::uninit(); len];
-    let got = TrBuffSegmRef::move_items_to_buff(&mut datagram, &mut raw);
+    let got = TrSegmRef::move_items_to(&mut datagram, &mut raw[..]);
     if got != len {
         return Err(format!("搬出的电报载荷 {got} 字节与段长 {len} 不符"));
     }
     let mut frame = Vec::with_capacity(len);
     for slot in raw {
-        // SAFETY: `move_items_to_buff` 刚刚把 `0..got`（= 全部 `len` 个槽位）初始化；
+        // SAFETY: `move_items_to` 刚刚把 `0..got`（= 全部 `len` 个槽位）初始化；
         // `u8` 的任意位模式都合法，且没有 drop 资源需要处理。
         frame.push(unsafe { slot.assume_init() });
     }
@@ -777,7 +777,7 @@ fn verify_ack_(
 
 /// 对一段字节算 CRC-32（与 [`digest_of`] 同一多项式，因此两者可直接比对）。
 fn digest_bytes_(bytes: &[u8]) -> u32 {
-    let crc = smux_v1::x_deps::crc::Crc::<u32>::new(&smux_v1::x_deps::crc::CRC_32_ISO_HDLC);
+    let crc = smux_core::x_deps::crc::Crc::<u32>::new(&smux_core::x_deps::crc::CRC_32_ISO_HDLC);
     let mut digest = crc.digest();
     digest.update(bytes);
     digest.finalize()
@@ -933,7 +933,7 @@ where
         .into());
     }
 
-    let crc = smux_v1::x_deps::crc::Crc::<u32>::new(&smux_v1::x_deps::crc::CRC_32_ISO_HDLC);
+    let crc = smux_core::x_deps::crc::Crc::<u32>::new(&smux_core::x_deps::crc::CRC_32_ISO_HDLC);
     let mut digest = crc.digest();
     let mut src = PayloadSrc::new(params.seed, idx, side, expect_len);
     let mut got_buf = vec![0u8; params.chunk];

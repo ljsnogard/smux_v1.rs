@@ -21,33 +21,33 @@ default: all
 
 # 单元测试：全部 `--lib` 用例，硬上限 60 s。
 lib:
-    timeout 60 cargo test -p smux_v1 --lib
+    timeout 60 cargo test -p smux_core --lib
 
 # 同一份内存场景在三个后端下各跑一遍。
 inmem:
-    timeout 120 cargo test -p smux_v1 --test inmem_mux
-    timeout 120 cargo test -p smux_v1 --no-default-features --features test-tokio-runtime --test inmem_mux
-    timeout 120 cargo test -p smux_v1 --no-default-features --features test-smol-runtime --test inmem_mux
+    timeout 120 cargo test -p smux_core --test inmem_mux
+    timeout 120 cargo test -p smux_core --no-default-features --features test-tokio-runtime --test inmem_mux
+    timeout 120 cargo test -p smux_core --no-default-features --features test-smol-runtime --test inmem_mux
 
 # 集成验收：保活、冒烟、跨线程、线程安全、指标端到端。
 integration:
-    timeout 120 cargo test -p smux_v1 --test keepalive_compio
-    timeout 120 cargo test -p smux_v1 --test smoke_compio
-    timeout 120 cargo test -p smux_v1 --test cross_thread_compio
-    timeout 60 cargo test -p smux_v1 --no-default-features --features test-tokio-runtime --test thread_safety
-    timeout 120 cargo test -p smux_v1 --features metrics --test metrics_e2e
+    timeout 120 cargo test -p smux_core --test keepalive_compio
+    timeout 120 cargo test -p smux_core --test smoke_compio
+    timeout 120 cargo test -p smux_core --test cross_thread_compio
+    timeout 60 cargo test -p smux_core --no-default-features --features test-tokio-runtime --test thread_safety
+    timeout 120 cargo test -p smux_core --features metrics --test metrics_e2e
 
 # 分配计数基线（只在 tokio 装配下有意义：它需要一个进程级全局分配器）。
 alloc:
-    timeout 120 cargo test -p smux_v1 --no-default-features --features test-tokio-runtime --test alloc_count
+    timeout 120 cargo test -p smux_core --no-default-features --features test-tokio-runtime --test alloc_count
 
 # 文档测试。
 doc:
-    timeout 120 cargo test -p smux_v1 --doc
+    timeout 120 cargo test -p smux_core --doc
 
 # 静态检查（全部 target；workspace `authors` 提示是既有噪声）。
 lint:
-    timeout 300 cargo clippy -p smux_v1 --all-targets
+    timeout 300 cargo clippy -p smux_core --all-targets
 
 # 全量。
 all: lib inmem integration alloc doc lint

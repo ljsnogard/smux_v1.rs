@@ -4,7 +4,7 @@
 //!
 //! 本类型**尚未参与交付路径**：[`SmuxListener`](crate::listening::SmuxListener) 的
 //! [`next_async`](abs_async_iter::TrAsyncIterator::next_async) 直接交出
-//! [`MuxConnection`](smux_v1::connection::MuxConnection)——它本身就已经是廉价可克隆的
+//! [`MuxConnection`](smux_core::connection::MuxConnection)——它本身就已经是廉价可克隆的
 //! 智能指针封装，中间再套一层句柄只会多一次间接。
 //!
 //! 保留本类型是因为它还有一个明确的将来用途：连接级的**看门狗与统计**（在途连接计数、

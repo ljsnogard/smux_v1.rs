@@ -7,7 +7,7 @@
 
 use std::{net::SocketAddr, process::ExitCode};
 
-use smux_v1::x_deps::RuntimeTag;
+use smux_core::x_deps::RuntimeTag;
 
 use crate::{
     proto::K_HEADER_LEN,

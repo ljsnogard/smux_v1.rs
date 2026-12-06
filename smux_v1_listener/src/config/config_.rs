@@ -27,7 +27,7 @@ use abs_buff::{
 use abs_cancel::TrCancellationToken;
 use gen_mcf2::gen_may_cancel_future;
 
-use smux_v1::{
+use smux_core::{
     connection::TrConnCfg,
     handshake::{
         agent::TrNegotiator,
@@ -144,7 +144,7 @@ pub type AcceptOutput<A> =
 
 /// **每次握手当场造一个协商器**。
 ///
-/// [`HandshakeAgent::listen_async`](smux_v1::handshake::agent::HandshakeAgent::listen_async)
+/// [`HandshakeAgent::listen_async`](smux_core::handshake::agent::HandshakeAgent::listen_async)
 /// 按值接过协商器，因此协商器不能是跨连接复用的一个实例：本 trait 就是那条
 /// 「按需新建」的工厂。
 ///
@@ -177,9 +177,9 @@ pub trait TrNegotiatorFactory {
 ///
 /// # 运行时值为什么由配置交出
 ///
-/// 每条连接都要建一个 [`MuxConnection`](smux_v1::connection::MuxConnection)，而建连需要
+/// 每条连接都要建一个 [`MuxConnection`](smux_core::connection::MuxConnection)，而建连需要
 /// 「怎么等」与「现在几点」。本 crate **不**用
-/// [`default_rt_`](smux_v1::x_deps::abs_art_facade::default_rt_)（那个入口要求调用点已
+/// [`default_rt_`](smux_core::x_deps::abs_art_facade::default_rt_)（那个入口要求调用点已
 /// 处于编译期选定的后端上下文内），而是要求配置显式交出运行时值：于是同一份 listener
 /// 代码在哪个后端上跑**不再由 feature 决定**，只由配置里放的那个值决定。
 ///

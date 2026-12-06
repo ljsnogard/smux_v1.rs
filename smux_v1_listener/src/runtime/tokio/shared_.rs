@@ -6,14 +6,14 @@ use tokio::{
     net::{TcpStream as TokioTcpStream, UnixStream as TokioUnixStream},
 };
 
-use smux_v1::connection::DefaultConnCfg;
+use smux_core::connection::DefaultConnCfg;
 
 /// 两个方向传输环共用的缺省容量：64 KiB。
 ///
 /// `MuxConnection` 的**连接级帧暂存环**之外，传输侧还各有一个环（由适配器持有），两者
 /// 职责不同：帧暂存环决定「一次能吞下多少帧」，传输环决定「一次能借出多长的段」。这里与
 /// `smux_v1` 的
-/// [`K_STAGE_RING_CAPACITY`](smux_v1::connection::K_STAGE_RING_CAPACITY) 同量级。
+/// [`K_STAGE_RING_CAPACITY`](smux_core::connection::K_STAGE_RING_CAPACITY) 同量级。
 pub const K_DEFAULT_RING_CAPACITY: usize = 64usize * 1024usize;
 
 /// TCP 读半边：设备 → 环。
@@ -62,8 +62,8 @@ pub type UdsTx = BuffWrite<
 pub type TcpConnCfg = DefaultConnCfg<
     TcpTx,
     TcpRx,
-    smux_v1::metrics::NoMetrics,
-    smux_v1::flow_ctrl::DefaultPolicy,
+    smux_core::metrics::NoMetrics,
+    smux_core::flow_ctrl::DefaultPolicy,
     abs_art_tokio::Runtime,
 >;
 
@@ -71,8 +71,8 @@ pub type TcpConnCfg = DefaultConnCfg<
 pub type UdsConnCfg = DefaultConnCfg<
     UdsTx,
     UdsRx,
-    smux_v1::metrics::NoMetrics,
-    smux_v1::flow_ctrl::DefaultPolicy,
+    smux_core::metrics::NoMetrics,
+    smux_core::flow_ctrl::DefaultPolicy,
     abs_art_tokio::Runtime,
 >;
 

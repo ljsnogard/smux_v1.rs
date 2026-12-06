@@ -18,7 +18,7 @@
 //! 再发本体**；接收方收满之后自己算一遍比对。因此「收到的东西对不对」是每一格都在
 //! 现算的，不是靠参数约定。
 
-use smux_v1::x_deps::crc::{CRC_32_ISO_HDLC, Crc, Digest};
+use smux_core::x_deps::crc::{CRC_32_ISO_HDLC, Crc, Digest};
 
 /// 本 bench 用的 CRC-32/ISO-HDLC 实例（`Crc::new` 是 `const fn`，因此可以放在 static 里；
 /// 放 static 而不是每次现造，是为了让 [`Digest`] 能借用它——`Digest<'a, _>` 持有

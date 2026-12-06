@@ -27,7 +27,7 @@
 use abs_art_smol::{FULL, Runtime as SmolRuntime};
 use abs_async_iter::TrAsyncIterator;
 use buffex_smol_adapt::{BuffRead, BuffWrite, DefaultAllocConfig};
-use smux_v1::{
+use smux_core::{
     connection::{Dock, TrConnCfg},
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},
@@ -107,7 +107,7 @@ fn smol_next_async_cancellable_and_close_async_() {
 
     let cfg = TestCfg {
         rt_: rt.clone(),
-        conn_: TcpConnCfg::make_with_rt(smux_v1::flow_ctrl::DefaultPolicy, rt.clone()),
+        conn_: TcpConnCfg::make_with_rt(smux_core::flow_ctrl::DefaultPolicy, rt.clone()),
     };
 
     // smol 没有环境运行时：入口与另两条一样是 `block_on(scope.run_until(..))`。
@@ -193,14 +193,14 @@ const _: fn() = || {
         Cfg: TrListenerConfig + Clone + 'static,
         A: TrInbound<ConnCfg = Cfg::Conn> + 'static,
         N: TrNegotiatorFactory + Clone + 'static,
-        U: smux_v1::x_deps::abs_art::TrLocalScope + Clone + 'static,
+        U: smux_core::x_deps::abs_art::TrLocalScope + Clone + 'static,
     {
         fn uses_next_async_<Cfg, A, N, U>(listener: &mut SmuxListener<Cfg, A, N, U>)
         where
             Cfg: TrListenerConfig + Clone + 'static,
             A: TrInbound<ConnCfg = Cfg::Conn> + 'static,
             N: TrNegotiatorFactory + Clone + 'static,
-            U: smux_v1::x_deps::abs_art::TrLocalScope + Clone + 'static,
+            U: smux_core::x_deps::abs_art::TrLocalScope + Clone + 'static,
         {
             drop(TrAsyncIterator::next_async(listener));
         }
@@ -234,7 +234,7 @@ fn smol_tcp_delivers_handshaken_connection_() {
 
     let cfg = TestCfg {
         rt_: rt.clone(),
-        conn_: TcpConnCfg::make_with_rt(smux_v1::flow_ctrl::DefaultPolicy, rt.clone()),
+        conn_: TcpConnCfg::make_with_rt(smux_core::flow_ctrl::DefaultPolicy, rt.clone()),
     };
 
     // smol 没有环境运行时：作用域是本线程 `thread_local!` 里的一条执行器，必须由持有
@@ -304,7 +304,7 @@ fn smol_uds_delivers_handshaken_connection_() {
 
     let cfg = TestCfg {
         rt_: rt.clone(),
-        conn_: UdsConnCfg::make_with_rt(smux_v1::flow_ctrl::DefaultPolicy, rt.clone()),
+        conn_: UdsConnCfg::make_with_rt(smux_core::flow_ctrl::DefaultPolicy, rt.clone()),
     };
 
     smol::block_on(scope.run_until(async {

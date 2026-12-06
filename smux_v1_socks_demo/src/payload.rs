@@ -11,7 +11,7 @@
 //! 2. **先 digest 后本体**：`digest_of` 用与发送侧**同一个**生成器流一遍算出 CRC-32，
 //!    因此「先告知的 digest」与「随后发出的本体」必然同源。
 
-use smux_v1::x_deps::crc::{CRC_32_ISO_HDLC, Crc};
+use smux_core::x_deps::crc::{CRC_32_ISO_HDLC, Crc};
 
 /// 一次填多少字节去算 digest（与传输分块无关，只是取个整数）。
 const K_DIGEST_CHUNK: usize = 64usize * 1024usize;

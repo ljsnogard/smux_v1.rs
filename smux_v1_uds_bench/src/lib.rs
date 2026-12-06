@@ -78,21 +78,21 @@ pub mod rt_compio;
 #[cfg(feature = "rt-smol")]
 pub mod rt_smol;
 
-use smux_v1::connection::ChannelListener;
-use smux_v1::x_deps::{
+use smux_core::connection::ChannelListener;
+use smux_core::x_deps::{
     RuntimeTag,
     abs_art::{TrAsyncRuntime, TrLocalScope},
 };
 
 /// 本 bench 用的**运行时值**类型：直接取 `smux_v1` 的默认后端别名。
 ///
-/// `abs_art_facade::DefaultRt_` 经 `smux_v1::x_deps` 转出，它由 `smux_v1` 的
+/// `abs_art_facade::DefaultRt_` 经 `smux_core::x_deps` 转出，它由 `smux_v1` 的
 /// `test-*-runtime` feature 三选一（本 crate 的 `rt-*` feature 各自恰好打开一个），
 /// 因此这里不写按 feature 分派的别名，也不会踩上「bridge 裸名恒为缺省 compio」那个坑。
-pub type Rt = smux_v1::x_deps::abs_art_facade::DefaultRt_;
+pub type Rt = smux_core::x_deps::abs_art_facade::DefaultRt_;
 
 /// 本 bench 用的**本地作用域**类型（连接内部三个循环的投递点，也由它驱动）。
-pub type Scope = <Rt as smux_v1::x_deps::abs_art_facade::ScopeHost>::Scope;
+pub type Scope = <Rt as smux_core::x_deps::abs_art_facade::ScopeHost>::Scope;
 
 //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 // 传输侧的两个半边：由**适配器 crate** 直接提供
@@ -126,13 +126,13 @@ pub type Rx = buffex_smol_adapt::BuffRead<smol::io::ReadHalf<async_net::unix::Un
 pub type Cfg = cfg::BenchCfg<Tx, Rx>;
 
 /// smux 子流的**发送半边**（raw 路径不用它）。
-pub type ChanTx = smux_v1::connection::ChannelTx<Cfg>;
+pub type ChanTx = smux_core::connection::ChannelTx<Cfg>;
 
 /// smux 子流的**接收半边**（raw 路径不用它）。
-pub type ChanRx = smux_v1::connection::ChannelRx<Cfg>;
+pub type ChanRx = smux_core::connection::ChannelRx<Cfg>;
 
 /// 连接级的 metrics sink（零开销；本 bench 不用内置采集器，见 [`cfg`]）。
-pub type Sink = smux_v1::metrics::NoMetrics;
+pub type Sink = smux_core::metrics::NoMetrics;
 
 //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 // 编译期守卫：恰好一个运行时后端

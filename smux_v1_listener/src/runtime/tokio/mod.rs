@@ -20,7 +20,7 @@
 //! * 自驱动形态下「提交进环」就等于「迟早送达设备」，**不需要**任何人记得收尾；
 //! * 按需形态**也能**工作——`smux_v1` 自 `2026-10` 起按 `abs_buff::TrBuffFlush` 收尾
 //!   （握手每帧后 `flush_async`、连接退出时 `close`）；取自驱动的代价是构造点必须落在
-//!   [`TrLocalScope::run_until`](smux_v1::x_deps::abs_art::TrLocalScope::run_until) 之类的
+//!   [`TrLocalScope::run_until`](smux_core::x_deps::abs_art::TrLocalScope::run_until) 之类的
 //!   本地驱动栈内（`SmuxListener` 满足这一点：建环就发生在接受槽位里）。
 //!
 //! 结论：这里的形态是**性能/简洁选择**，不再是正确性前提。

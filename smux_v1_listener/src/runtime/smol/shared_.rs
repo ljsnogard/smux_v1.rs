@@ -7,7 +7,7 @@ use buffex_smol_adapt::{
 };
 use futures_lite::{io::ReadHalf, io::WriteHalf};
 
-use smux_v1::connection::DefaultConnCfg;
+use smux_core::connection::DefaultConnCfg;
 
 /// 两个方向传输环共用的缺省容量：64 KiB。
 ///
@@ -60,8 +60,8 @@ pub type UdsTx = BuffWrite<
 pub type TcpConnCfg = DefaultConnCfg<
     TcpTx,
     TcpRx,
-    smux_v1::metrics::NoMetrics,
-    smux_v1::flow_ctrl::DefaultPolicy,
+    smux_core::metrics::NoMetrics,
+    smux_core::flow_ctrl::DefaultPolicy,
     abs_art_smol::Runtime,
 >;
 
@@ -69,8 +69,8 @@ pub type TcpConnCfg = DefaultConnCfg<
 pub type UdsConnCfg = DefaultConnCfg<
     UdsTx,
     UdsRx,
-    smux_v1::metrics::NoMetrics,
-    smux_v1::flow_ctrl::DefaultPolicy,
+    smux_core::metrics::NoMetrics,
+    smux_core::flow_ctrl::DefaultPolicy,
     abs_art_smol::Runtime,
 >;
 

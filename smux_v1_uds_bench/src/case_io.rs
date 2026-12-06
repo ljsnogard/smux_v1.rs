@@ -18,7 +18,7 @@
 
 use std::time::Instant;
 
-use smux_v1::x_deps::abs_buff::{TrBuffRead, TrBuffWrite};
+use smux_core::x_deps::abs_buff::{TrBuffRead, TrBuffWrite};
 
 use crate::{
     barrier::Release,

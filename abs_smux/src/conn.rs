@@ -1,4 +1,4 @@
-use abs_buff::TrBuffRead;
+use abs_buff::convert::IntoBuffRead;
 use abs_cancel::TrMayCancel;
 
 use crate::{
@@ -7,9 +7,10 @@ use crate::{
     x_deps::abs_cancel,
 };
 
-pub trait TrChannelListener<C>
+pub trait TrChannelListener<C, T>
 where
-    C: TrMuxConfig,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
 {
     type Err: core::error::Error;
 
@@ -19,7 +20,7 @@ where
     // Listener income
     // -- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 
-    type ChannelHandle: TrChannelHandle<C>;
+    type ChannelHandle: TrChannelHandle<C, T>;
 
     type IncomeAsync<'f>: TrMayCancel<'f, MayCancelOutput =
         Result<Self::ChannelHandle, Self::Err>>
@@ -30,9 +31,12 @@ where
 }
 
 /// An smux connection.
-pub trait TrConnection {
-    type Config: TrMuxConfig;
-    type DockBinding: TrDockBinding<Self::Config>;
+pub trait TrConnection<T>
+where
+    T: 'static + Sized,
+{
+    type Config: TrMuxConfig<T>;
+    type DockBinding: TrDockBinding<Self::Config, T>;
     type Err: core::error::Error;
 
     type BindAsync<'f>: TrMayCancel<'f, MayCancelOutput =
@@ -50,7 +54,7 @@ pub trait TrConnection {
     /// 返回错误。
     fn bind_async<'f>(
         &'f self,
-        local_dock: <Self::Config as TrMuxConfig>::Dock,
+        local_dock: <Self::Config as TrMuxConfig<T>>::Dock,
     ) -> Self::BindAsync<'f>;
 
     type CloseAsync<'f>: TrMayCancel<'f, MayCancelOutput = bool> where Self: 'f;
@@ -59,9 +63,10 @@ pub trait TrConnection {
     fn close_async(&mut self) -> Self::CloseAsync<'_>;
 }
 
-pub trait TrDockBinding<C>
+pub trait TrDockBinding<C, T>
 where
-    C: TrMuxConfig,
+    C: TrMuxConfig<T>,
+    T: 'static + Sized,
 {
     type Err: core::error::Error;
 
@@ -71,9 +76,9 @@ where
     // Listener section
     // -- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 
-    type ChannelHandle: TrChannelHandle<C>;
+    type ChannelHandle: TrChannelHandle<C, T>;
 
-    type Listener: TrChannelListener<C>;
+    type Listener: TrChannelListener<C, T>;
 
     type ListenAsync<'f>: TrMayCancel<'f, MayCancelOutput =
         Result<Self::Listener, Self::Err>>
@@ -95,14 +100,25 @@ where
         Result<Self::ChannelHandle, Self::Err>>
     where
         Self: 'f,
-        R: 'f + TrBuffRead<C::Data>;
+        R: 'f + IntoBuffRead<T>;
 
     /// Initiate a channel to the remote dock
+    ///
+    /// # 消息按值传入
+    ///
+    /// `message` 是随 `OPEN` 帧附带的**一次性开场消息**，按值接受
+    /// [`IntoBuffRead`]，因此 `&[u8]` / `&mut [u8]` 可以直接传入（实现会在创建
+    /// future 之前把它包成 [`SliceBuffRead`](abs_buff::SliceBuffRead)，future 只
+    /// 持有这个自带 cursor 的缓冲）。连接数据面的 `ChannelRx` / `ChannelTx` 仍然
+    /// 是 `TrBuff*` 设备，不在此处改为 `IntoBuff*`。
+    ///
+    /// 关联类型 `OpenChannelAsync<'f, B>` 的参数是**转换后的缓冲类型**；方法返回
+    /// `Self::OpenChannelAsync<'f, R>`。
     fn open_channel_async<'f, R>(
         &'f mut self,
         remote_dock: C::Dock,
-        message: &'f mut R,
+        message: R,
     ) -> Self::OpenChannelAsync<'f, R>
     where
-        R: TrBuffRead<C::Data>;
+        R: 'f + IntoBuffRead<T>;
 }

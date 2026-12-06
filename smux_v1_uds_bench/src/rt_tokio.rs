@@ -21,7 +21,7 @@ use std::process::ExitCode;
 use tokio::net::{UnixListener, UnixStream};
 
 use buffex_tokio_adapt::DefaultAllocConfig;
-use smux_v1::{
+use smux_core::{
     connection::{ChannelListener, Dock, DockBinding, MuxConnection},
     handshake::{
         agent::{AcceptAllEntries, HandshakeAgent},
@@ -65,7 +65,7 @@ impl TokioEnv {
     ///
     /// 必须在 tokio 运行时上下文内调用（`local_scope` 取的是本线程的 `LocalSet`）。
     pub fn current() -> Self {
-        let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         let scope = rt.local_scope();
         TokioEnv { rt_: rt, scope_: scope }
     }
@@ -138,7 +138,7 @@ impl CaseEnv for TokioEnv {
                     .invite_async(&opts, AcceptAllEntries)
                     .await
                     .map_err(|err| format!("握手失败：{err}"))?;
-                                let rt_value: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+                                let rt_value: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
                 let conn = MuxConnection::new(delivery, crate::cfg::BenchCfg::new(rt_value));
                                 Ok(TokioSmuxClient {
                     conn,
@@ -191,7 +191,7 @@ impl CaseEnv for TokioEnv {
                     .listen_async(&opts, AcceptAllEntries)
                     .await
                     .map_err(|err| format!("握手失败：{err}"))?;
-                                let rt_value: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+                                let rt_value: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
                 let conn = MuxConnection::new(delivery, crate::cfg::BenchCfg::new(rt_value));
                 let mut binding = conn
                     .bind_async(Dock::new(K_SERVICE_DOCK))
@@ -265,17 +265,17 @@ async fn open_channel_(
         .bindings
         .last_mut()
         .ok_or_else(|| "子流 binding 集合为空（内部错误）".to_string())?;
-    let mut invitation: &[u8] = &[];
+    let invitation: &[u8] = &[];
     let mut handle = binding
-        .open_channel_async(Dock::new(K_SERVICE_DOCK), &mut invitation)
+        .open_channel_async(Dock::new(K_SERVICE_DOCK), invitation)
         .await
         .map_err(|err| format!("发起子流失败：{err}"))?;
     if let Some(reason) = handle.abort_reason() {
         return Err(format!("子流建流即被中止：{reason:?}"));
     }
-    let mut empty: &mut [u8] = &mut [];
+    let empty: &[u8] = &[];
     let (tx, rx): (ChanTx, ChanRx) = handle
-        .accept_async(&mut empty, RingPrepare::new(ring_cap))
+        .accept_async(empty, RingPrepare::new(ring_cap))
         .await
         .map_err(|err| format!("裁决子流失败：{err}"))?;
     Ok((rx, tx))
@@ -293,9 +293,9 @@ async fn accept_channel_(
     if let Some(reason) = handle.abort_reason() {
         return Err(format!("入向子流建流即被中止：{reason:?}"));
     }
-    let mut empty: &mut [u8] = &mut [];
+    let empty: &[u8] = &[];
     let (tx, rx): (ChanTx, ChanRx) = handle
-        .accept_async(&mut empty, RingPrepare::new(ring_cap))
+        .accept_async(empty, RingPrepare::new(ring_cap))
         .await
         .map_err(|err| format!("裁决入向子流失败：{err}"))?;
     Ok((rx, tx))
@@ -303,7 +303,7 @@ async fn accept_channel_(
 
 /// 取本线程的本地作用域（关联函数里没有 `self`，因此直接向运行时值要）。
 fn runtime_scope_() -> Scope {
-    let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+    let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
     rt.local_scope()
 }
 
@@ -369,7 +369,7 @@ pub fn run_blocking() -> ExitCode {
     let runtime = cli_::K_COMPILED_RUNTIME;
     // 自检要在后端上下文里做，因此借 `Drive::drive` 跑一遍。
     let checked = crate::DriveHere::drive(async {
-        let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         crate::assert_runtime(&rt, runtime)?;
         crate::assert_runtime(&rt, plan.runtime)?;
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
@@ -405,7 +405,7 @@ impl Drive for crate::DriveHere {
     {
         // **不再建运行时**：当前线程已经由 `drive` 建好了运行时与 `LocalSet`，
         // 这里只把用例体交给本线程的 `run_until`（它同时驱动本地队列与用例）。
-        let rt_value: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+        let rt_value: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
         let scope = rt_value.local_scope();
         Ok(scope.run_until(body(&rt_value, &scope)).await)
     }
@@ -465,13 +465,13 @@ mod tests {
         let got = <crate::DriveHere as Drive>::drive(
             <crate::DriveHere as Drive>::with_scope(|rt, _scope| {
                 Box::pin(async move {
-                    smux_v1::x_deps::abs_art::TrAsyncRuntime::about(rt)
+                    smux_core::x_deps::abs_art::TrAsyncRuntime::about(rt)
                 })
             }),
         );
         let tag = got
             .expect("驱动应当成功")
             .expect("应当给出运行时值");
-        assert_eq!(tag, smux_v1::x_deps::RuntimeTag::Tokio);
+        assert_eq!(tag, smux_core::x_deps::RuntimeTag::Tokio);
     }
 }

@@ -13,7 +13,7 @@ use std::{
 
 use buffex_compio_adapt::DefaultAllocConfig;
 use compio::net::{TcpListener, TcpStream};
-use smux_v1::x_deps::abs_art::TrLocalScope;
+use smux_core::x_deps::abs_art::TrLocalScope;
 
 use crate::{
     K_DRAIN_TICKS, Rt, Rx, Scope, Tx, assert_runtime,
@@ -36,7 +36,7 @@ pub async fn run_async() -> ExitCode {
 /// 跑完两段（阶段 1 与阶段 2）。
 async fn run_peer(opts: &PeerOptions) -> Result<PeerResult, Box<dyn std::error::Error>> {
     let started = Instant::now();
-    let rt: Rt = smux_v1::x_deps::abs_art_facade::default_rt_();
+    let rt: Rt = smux_core::x_deps::abs_art_facade::default_rt_();
     assert_runtime(&rt, opts.runtime)?;
     let scope: Scope = rt.local_scope();
 
