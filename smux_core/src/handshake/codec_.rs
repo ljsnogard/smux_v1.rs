@@ -979,23 +979,34 @@ mod tests_ {
     }
     multi_art_test_!(checksum_header_mismatch_is_rejected);
 
-    /// 测试未知 / 保留键会被拒绝。
-    /// - 手段：构造头字节键为 `0x05`（保留段）的条目。
-    /// - 判断：读到该条目时返回 `UnsupportedOption`。
-    async fn reserved_key_is_rejected() {
+    /// 构造「magic + 算法预告 + 一条非法条目」的最小帧，读到失败并返回错误。
+    ///
+    /// 三条「保留键 / 扩展键 / 零值」用例只差条目字节；读侧判定仍是各用例自己的
+    /// 断言（`UnsupportedOption` 或 `MalformedBody`）。
+    async fn drain_invalid_entry_(
+        entry: [u8; 2],
+    ) -> WireError<abs_buff::SliceBuffError<abs_buff::error::ReadErrTag>, ()> {
         let mut buf = [0u8; 16];
         buf[..4].copy_from_slice(&K_INVITE_MAGIC);
-        // 算法预告：CRC-16。
         buf[4] = compose_header_(NegotiationKey::Checksum, NegotiationValType::BeU16);
-        // 非法条目：key = 0x05。
-        buf[5] = 0x05;
-        buf[6] = 0x01;
+        buf[5..7].copy_from_slice(&entry);
         let mut probe = SliceBuffRead::new(&buf[..7]);
         let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
             .await
             .expect("magic 与算法预告应当可读");
-        let res = reader.drain_async_().await;
-        assert!(matches!(res, Result::Err(WireError::UnsupportedOption)));
+        match reader.drain_async_().await {
+            Result::Err(err) => err,
+            Result::Ok(()) => panic!("非法条目不应被接受"),
+        }
+    }
+
+    /// 测试未知 / 保留键会被拒绝。
+    /// - 手段：构造头字节键为 `0x05`（保留段）的条目。
+    /// - 判断：读到该条目时返回 `UnsupportedOption`。
+    async fn reserved_key_is_rejected() {
+        // 非法条目：key = 0x05（保留段）。
+        let err = drain_invalid_entry_([0x05, 0x01]).await;
+        assert!(matches!(err, WireError::UnsupportedOption));
     }
     multi_art_test_!(reserved_key_is_rejected);
 
@@ -1003,17 +1014,12 @@ mod tests_ {
     /// - 手段：构造头字节键为 `0x0E` 的条目。
     /// - 判断：读到该条目时返回 `UnsupportedOption`。
     async fn ext_key_is_rejected_in_v1() {
-        let mut buf = [0u8; 16];
-        buf[..4].copy_from_slice(&K_INVITE_MAGIC);
-        buf[4] = compose_header_(NegotiationKey::Checksum, NegotiationValType::BeU16);
-        buf[5] = compose_header_(NegotiationKey::ExtMsg, NegotiationValType::BeU8);
-        buf[6] = 0x00;
-        let mut probe = SliceBuffRead::new(&buf[..7]);
-        let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
-            .await
-            .expect("magic 与算法预告应当可读");
-        let res = reader.drain_async_().await;
-        assert!(matches!(res, Result::Err(WireError::UnsupportedOption)));
+        let err = drain_invalid_entry_([
+            compose_header_(NegotiationKey::ExtMsg, NegotiationValType::BeU8),
+            0x00,
+        ])
+        .await;
+        assert!(matches!(err, WireError::UnsupportedOption));
     }
     multi_art_test_!(ext_key_is_rejected_in_v1);
 
@@ -1044,17 +1050,8 @@ mod tests_ {
     /// - 手段：构造 `key = 0x00, value = 0x00` 的条目。
     /// - 判断：返回 `MalformedBody`。
     async fn zero_value_is_rejected() {
-        let mut buf = [0u8; 16];
-        buf[..4].copy_from_slice(&K_INVITE_MAGIC);
-        buf[4] = compose_header_(NegotiationKey::Checksum, NegotiationValType::BeU16);
-        buf[5] = 0x00;
-        buf[6] = 0x00;
-        let mut probe = SliceBuffRead::new(&buf[..7]);
-        let mut reader = FrameReader::begin_async_(&mut probe, NonCancellableToken::new())
-            .await
-            .expect("magic 与算法预告应当可读");
-        let res = reader.drain_async_().await;
-        assert!(matches!(res, Result::Err(WireError::MalformedBody)));
+        let err = drain_invalid_entry_([0x00, 0x00]).await;
+        assert!(matches!(err, WireError::MalformedBody));
     }
     multi_art_test_!(zero_value_is_rejected);
 
