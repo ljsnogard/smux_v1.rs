@@ -86,6 +86,33 @@ where
     backlogged_: bool,
 }
 
+/// `ChannelTx::new_` 的构造输入。
+///
+/// 六项在建流路径上总是一起出现；收成一个结构体后，构造点按字段名书写，不会把
+/// 「local / remote / backlog」这类同型参数排错位置。
+pub(crate) struct ChannelTxInit_<C>
+where
+    C: TrConnCfg,
+{
+    /// 发送环的生产端。
+    pub(crate) ring_: BufferedTx,
+
+    /// 子流共享状态。
+    pub(crate) owner_: ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
+
+    /// 连接智能指针（通知写循环 + 保活）。
+    pub(crate) conn_: MuxConnection<C>,
+
+    /// 本端 dock。
+    pub(crate) local_dock_: Dock,
+
+    /// 对端 dock。
+    pub(crate) remote_dock_: Dock,
+
+    /// 发送环的临界水位。
+    pub(crate) backlog_: flow_ctrl::Credit,
+}
+
 impl<C> ChannelTx<C>
 where
     C: TrConnCfg,
@@ -96,22 +123,24 @@ where
     ///
     /// 只供连接内部（建流路径）与单元测试使用：对外部使用者而言，这两个半边只应由
     /// `abs_smux` 的 trait 产出。
-    pub(crate) fn new_(
-        ring: BufferedTx,
-        owner: ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
-        conn: MuxConnection<C>,
-        local_dock: Dock,
-        remote_dock: Dock,
-        backlog: flow_ctrl::Credit,
-    ) -> Self {
+    pub(crate) fn new_(init: ChannelTxInit_<C>) -> Self {
+        let ChannelTxInit_ {
+            ring_,
+            owner_,
+            conn_,
+            local_dock_,
+            remote_dock_,
+            backlog_,
+        } = init;
         ChannelTx {
-            ring_: ring,
-            owner_: owner,
-            conn_: conn,
-            local_dock_: local_dock,
-            remote_dock_: remote_dock,
-            backlog_: backlog,
-            backlogged_: false}
+            ring_,
+            owner_,
+            conn_,
+            local_dock_,
+            remote_dock_,
+            backlog_,
+            backlogged_: false,
+        }
     }
 
     /// 通知写循环「这条子流的发送环可能有数据」。

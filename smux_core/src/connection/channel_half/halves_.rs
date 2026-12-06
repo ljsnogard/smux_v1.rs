@@ -40,4 +40,5 @@ mod tx_;
 mod tests_;
 
 pub use rx_::ChannelRx;
+pub(crate) use tx_::ChannelTxInit_;
 pub use tx_::ChannelTx;

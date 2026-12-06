@@ -20,7 +20,7 @@
         flow_ctrl::DefaultPolicy,
     };
 
-    use super::{rx_::ChannelRx, tx_::ChannelTx};
+    use super::{rx_::ChannelRx, tx_::ChannelTx, tx_::ChannelTxInit_};
 
     use abs_buff::{
         TrBuffFlush, TrBuffTryFlush, TrBuffTryRead, TrBuffWrite, TrBuffTryWrite,
@@ -50,15 +50,15 @@
         let local = Dock::new(3u32);
         let remote = Dock::new(7u32);
         (
-            ChannelTx::new_(
-                half_tx,
-                owner.clone(),
-                conn.clone(),
-                local,
-                remote,
+            ChannelTx::new_(ChannelTxInit_ {
+                ring_: half_tx,
+                owner_: owner.clone(),
+                conn_: conn.clone(),
+                local_dock_: local,
+                remote_dock_: remote,
                 // 测试环容量 64 ⇒ 临界水位 64/4 = 16。
-                16u32,
-            ),
+                backlog_: 16u32,
+            }),
             ChannelRx::new_(half_rx, owner, conn, local, remote),
         )
     }

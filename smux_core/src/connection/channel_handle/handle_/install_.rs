@@ -13,7 +13,7 @@ use crate::{
     connection::{
         Dock, EstablishRole_, MainLoopErr_, MainLoopReply_, MainLoopRequest_, MuxConnection, MuxError,
         TcsAbandonGuard_, Tcs_, TrConnAllocCfg, TrConnCfg,
-        channel_half::{ChannelRx, ChannelTx},
+        channel_half::{ChannelRx, ChannelTx, ChannelTxInit_},
         owner_::ChannelOwner_,
         ring_::{RingBuildErr, new_buffered_channel},
         signal_::{ReadAttach_, WriteAttach_},
@@ -166,7 +166,14 @@ where
         .on_channel_opened(local, remote);
 
     Result::Ok(InstallOutcome_ {
-        tx_: ChannelTx::new_(tx_w, owner.clone(), conn.clone(), local, remote, backlog),
+        tx_: ChannelTx::new_(ChannelTxInit_ {
+            ring_: tx_w,
+            owner_: owner.clone(),
+            conn_: conn.clone(),
+            local_dock_: local,
+            remote_dock_: remote,
+            backlog_: backlog,
+        }),
         rx_: ChannelRx::new_(rx_r, owner, conn.clone(), local, remote),
         initial_: initial,
         pending_w_,
