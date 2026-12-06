@@ -12,7 +12,7 @@ use crate::{
     x_deps::abs_buff,
 };
 
-use super::super::shared_::MuxShared_;
+use crate::connection::session_::shared_::MuxShared_;
 
 use super::{ReadTable_, WriteTable_};
 

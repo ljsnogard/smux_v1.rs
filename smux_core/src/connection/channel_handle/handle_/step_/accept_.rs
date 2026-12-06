@@ -6,8 +6,10 @@ use abs_cancel::TrCancellationToken;
 use gen_mcf2::gen_may_cancel_future;
 use mm_ptr::Owned;
 
-use super::super::{AcceptOutcomeProj_, ChannelHandle, HandleError, abort_pending_};
-use super::super::install_::{attach_channel_async_, submit_accept_};
+use super::super::{
+    AcceptOutcomeProj_, ChannelHandle, HandleError, abort_pending_,
+    install_::{attach_channel_async_, submit_accept_},
+};
 
 use crate::{
     connection::{

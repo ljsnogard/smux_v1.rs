@@ -642,8 +642,7 @@ pub use config_::{
     TrConnCfg, TrMuxAllocConfig,
 };
 pub use dock_binding::{BindingError, DockBinding};
-pub use crate::protocol_::{Dock, FrameKind};
-pub use crate::protocol_::MuxError;
+pub use crate::protocol_::{Dock, FrameKind, MuxError};
 pub use frame_::{FieldId, FrameHeader, flags};
 pub use mux_connection::{BindError, MuxConnection};
 pub use ring_::{
