@@ -213,7 +213,7 @@ where
     /// - 对端宣告不再发送（`FIN`），或接收环的写端已经关闭 ⇒ `Ok`：接收方向本来就
     ///   到头了，不存在「还要通知对端停止发送」这件事；
     /// - 连接级失败 / 拆流 / 空闲超时 ⇒ `Err(Closing)`：这条 `RESET` 不可能再送达。
-    fn rx_close_ready_(&self) -> Option<Result<(), ConsumerError<usize>>> {
+    pub(super) fn rx_close_ready_(&self) -> Option<Result<(), ConsumerError<usize>>> {
         if self.owner_.is_local_reset_flushed_() || self.owner_.is_peer_fin_() {
             return Option::Some(Result::Ok(()));
         }

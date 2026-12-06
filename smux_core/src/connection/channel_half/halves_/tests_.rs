@@ -516,3 +516,106 @@
         );
     }
     multi_art_test_!(close_async_cancels_but_keeps_seal);
+
+    /// 测试发送方向的 flush 判据：空环就绪、有积压等待、对端 RESET 后放弃。
+    /// - 手段：`make_halves_` 后先看空环，再写 3 字节制造积压，最后置 peer RESET。
+    /// - 判断：`Some(Ok)` → `None` → `Some(Err(Closing))`，且 `tx_drained_` /
+    ///   `tx_terminated_` 在同一时刻给出对应结论。
+    ///
+    /// Test the send-side flush readiness across empty / backlogged / terminated.
+    /// - Means: fresh halves → empty ring; write 3 bytes; then set peer RESET.
+    /// - Criteria: `Some(Ok)` → `None` → `Some(Err(Closing))`, with
+    ///   `tx_drained_` / `tx_terminated_` agreeing at each step.
+    async fn tx_flush_ready_tracks_drain_and_termination_() {
+        let (mut tx, _rx) = make_halves_();
+        assert!(tx.tx_drained_(), "新环应当已排空");
+        assert!(matches!(tx.tx_flush_ready_(), Option::Some(Result::Ok(()))));
+
+        try_write_all_(&mut tx, &[1u8, 2, 3])
+            .await
+            .expect("写入内存环应当成功");
+        assert!(!tx.tx_drained_(), "写入后环不应为空");
+        assert!(!tx.tx_terminated_(), "对端未 RESET、环也未关闭");
+        assert!(tx.tx_flush_ready_().is_none(), "有积压且未终止时应继续等待");
+
+        tx.owner_.set_peer_reset_();
+        assert!(tx.tx_terminated_(), "对端 RESET 后发送方向应视为终止");
+        assert!(matches!(
+            tx.tx_flush_ready_(),
+            Option::Some(Result::Err(ProducerError::Closing))
+        ));
+    }
+    multi_art_test_!(tx_flush_ready_tracks_drain_and_termination_);
+
+    /// 测试发送方向的 close 判据：等 FIN / 对端 RESET / 本端被中止三种终局。
+    /// - 手段：分别构造三对半边，依次置 `LOCAL_FIN_SENT`、peer RESET、abort。
+    /// - 判断：未终局时 `None`；FIN 或对端 RESET 为 `Some(Ok)`；abort 为
+    ///   `Some(Err(Closing))`。
+    ///
+    /// Test the send-side close readiness in its three terminal states.
+    /// - Means: three fresh pairs; set `LOCAL_FIN_SENT`, peer RESET, and abort.
+    /// - Criteria: `None` before any terminal fact; `Some(Ok)` for FIN / peer
+    ///   RESET; `Some(Err(Closing))` after abort.
+    async fn tx_close_ready_tracks_fin_reset_and_abort_() {
+        let (tx, _rx) = make_halves_();
+        assert!(tx.tx_close_ready_().is_none(), "FIN 未发且未终止时应等待");
+        tx.owner_.set_local_fin_sent_();
+        assert!(matches!(tx.tx_close_ready_(), Option::Some(Result::Ok(()))));
+
+        let (tx_reset, _rx_reset) = make_halves_();
+        tx_reset.owner_.set_peer_reset_();
+        assert!(matches!(
+            tx_reset.tx_close_ready_(),
+            Option::Some(Result::Ok(()))
+        ));
+
+        let (tx_abort, _rx_abort) = make_halves_();
+        assert!(tx_abort.owner_.claim_abort_(AbortCode_::IdleTimeout));
+        assert!(matches!(
+            tx_abort.tx_close_ready_(),
+            Option::Some(Result::Err(ProducerError::Closing))
+        ));
+    }
+    multi_art_test_!(tx_close_ready_tracks_fin_reset_and_abort_);
+
+    /// 测试接收方向的 close 判据：RESET 上线 / 对端 FIN / 写端关闭 / abort。
+    /// - 手段：四对半边分别置 `LOCAL_RESET_FLUSHED`、peer FIN、关闭发送环写端，
+    ///   以及认领一次 idle-timeout abort。
+    /// - 判断：未终局时 `None`；前三种为 `Some(Ok)`；abort 为
+    ///   `Some(Err(Closing))`。
+    ///
+    /// Test the receive-side close readiness in its four terminal states.
+    /// - Means: four fresh pairs with `LOCAL_RESET_FLUSHED`, peer FIN, closed
+    ///   producer, and an idle-timeout abort respectively.
+    /// - Criteria: `None` before any terminal fact; `Some(Ok)` for the first
+    ///   three; `Some(Err(Closing))` after abort.
+    async fn rx_close_ready_tracks_reset_fin_close_and_abort_() {
+        let (_tx, rx) = make_halves_();
+        assert!(rx.rx_close_ready_().is_none(), "RESET 未上线时应等待");
+        rx.owner_.set_local_reset_flushed_();
+        assert!(matches!(rx.rx_close_ready_(), Option::Some(Result::Ok(()))));
+
+        let (_tx_fin, rx_fin) = make_halves_();
+        rx_fin.owner_.set_peer_fin_();
+        assert!(matches!(
+            rx_fin.rx_close_ready_(),
+            Option::Some(Result::Ok(()))
+        ));
+
+        let (mut tx_closed, rx_closed) = make_halves_();
+        tx_closed.ring_.close();
+        assert!(rx_closed.is_tx_closed(), "写端关闭应对接收半边可见");
+        assert!(matches!(
+            rx_closed.rx_close_ready_(),
+            Option::Some(Result::Ok(()))
+        ));
+
+        let (_tx_abort, rx_abort) = make_halves_();
+        assert!(rx_abort.owner_.claim_abort_(AbortCode_::IdleTimeout));
+        assert!(matches!(
+            rx_abort.rx_close_ready_(),
+            Option::Some(Result::Err(ConsumerError::Closing))
+        ));
+    }
+    multi_art_test_!(rx_close_ready_tracks_reset_fin_close_and_abort_);
+

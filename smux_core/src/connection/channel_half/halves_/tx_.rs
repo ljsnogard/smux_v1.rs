@@ -281,7 +281,7 @@ where
     ///
     /// 判据取环内积压为 0，而**不是**「`FIN` 已发」：`flush_async` 的语义是「已提交
     /// 的字节都交给了下游」，它比封口更早成立。
-    fn tx_drained_(&self) -> bool {
+    pub(super) fn tx_drained_(&self) -> bool {
         self.ring_.ring_state().data_size() == 0usize
     }
 
@@ -290,7 +290,7 @@ where
     ///
     /// 它是两个等待判据的**共同终局**：走到这里，`flush_async` 与 `close_async` 都
     /// 必须返回，而不是继续 park 在一条不会有进展的环上。
-    fn tx_terminated_(&self) -> bool {
+    pub(super) fn tx_terminated_(&self) -> bool {
         self.owner_.is_peer_reset_()
             || self.owner_.abort_reason_().is_some()
             || self.ring_.ring_state().is_consumer_closed()
@@ -301,7 +301,7 @@ where
     /// - 环已排空 ⇒ `Ok`：已提交的字节都交给了下游；
     /// - 环不空、但发送方向已终止 ⇒ `Err(Closing)`：这些字节再也不会被送出去
     ///   （对端 `RESET` 授权放弃已提交字节，拆流 / 连接级失败同理）。
-    fn tx_flush_ready_(&self) -> Option<Result<(), ProducerError<usize>>> {
+    pub(super) fn tx_flush_ready_(&self) -> Option<Result<(), ProducerError<usize>>> {
         if self.tx_drained_() {
             return Option::Some(Result::Ok(()));
         }
@@ -317,7 +317,7 @@ where
     /// - 对端宣告不再接收 ⇒ `Ok`：无论这条 `FIN` 发不发，对端都已不再收数据，封口的
     ///   目的已经达成；
     /// - 发送方向已终止而 `FIN` 没能发出 ⇒ `Err(Closing)`。
-    fn tx_close_ready_(&self) -> Option<Result<(), ProducerError<usize>>> {
+    pub(super) fn tx_close_ready_(&self) -> Option<Result<(), ProducerError<usize>>> {
         if self.owner_.is_local_fin_sent_() || self.owner_.is_peer_reset_() {
             return Option::Some(Result::Ok(()));
         }
