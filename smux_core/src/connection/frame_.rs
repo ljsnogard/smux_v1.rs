@@ -631,6 +631,17 @@ mod tests_ {
         bytes.len()
     }
 
+    /// 帧头往返：写进 64 B 缓冲，再用连接实际使用的解析器读回。
+    /// - 手段：`write_header_into_buf_` + `read_header_from_buf_`。
+    /// - 判断：解析成功时返回读回的帧头；失败即测试失败。
+    async fn roundtrip_header_(header: &FrameHeader) -> FrameHeader {
+        let mut buf = [0u8; 64];
+        let total = write_header_into_buf_(&mut buf, header);
+        read_header_from_buf_(&buf[..total])
+            .await
+            .expect("读回帧头应当成功")
+    }
+
     /// 从 `bytes` 读出一个帧头，失败时返回错误的协议层种类。
     /// - 手段：用切片实现 [`TrBuffRead`]，交给**连接实际使用的**逐字节状态机
     ///   （[`crate::connection::frame_parser_::read_header_async_`]），把 [`MuxError`]
@@ -763,11 +774,7 @@ mod tests_ {
         header.recv_window_ = Option::Some(4096u32);
         header.recv_total_ = Option::Some(8192u64);
 
-        let mut buf = [0u8; 64];
-        let total = write_header_into_buf_(&mut buf, &header);
-        let parsed = read_header_from_buf_(&buf[..total])
-            .await
-            .expect("读回窗口更新帧应当成功");
+        let parsed = roundtrip_header_(&header).await;
         assert_eq!(parsed.recv_window(), Option::Some(4096u32));
         assert_eq!(parsed.recv_total(), Option::Some(8192u64));
         assert_eq!(parsed.local_dock(), Dock::new(7u32));
@@ -879,11 +886,7 @@ mod tests_ {
         open.recv_total_ = Option::Some(7u64);
         open.payload_len_ = 4usize;
 
-        let mut buf = [0u8; 64];
-        let total = write_header_into_buf_(&mut buf, &open);
-        let parsed = read_header_from_buf_(&buf[..total])
-            .await
-            .expect("读回 OPEN 帧应当成功");
+        let parsed = roundtrip_header_(&open).await;
         assert_eq!(parsed.kind(), FrameKind::Open);
         assert_eq!(parsed.recv_window(), Option::Some(2048u32));
         assert_eq!(parsed.recv_total(), Option::Some(7u64));
@@ -993,11 +996,7 @@ mod tests_ {
         header.recv_window_ = Option::Some(1024u32);
         header.recv_total_ = Option::Some(65_536u64);
 
-        let mut buf = [0u8; 64];
-        let total = write_header_into_buf_(&mut buf, &header);
-        let parsed = read_header_from_buf_(&buf[..total])
-            .await
-            .expect("读回重置变体应当成功");
+        let parsed = roundtrip_header_(&header).await;
         assert!(parsed.is_total_reset());
         assert_eq!(parsed.recv_total(), Option::Some(65_536u64));
 
