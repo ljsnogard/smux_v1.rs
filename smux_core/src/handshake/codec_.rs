@@ -46,7 +46,7 @@
 
 
 use abs_async_iter::TrAsyncIterator;
-use abs_buff::{TrBuffRead, TrBuffWrite,};
+use abs_buff::TrBuffRead;
 use abs_cancel::TrCancellationToken;
 use gen_mcf2::gen_may_cancel_future;
 
@@ -542,7 +542,7 @@ mod wire_;
 
 pub(super) use wire_::{
     basic_key_, basic_to_values_, basic_values_are_valid_, complete_invite_, complete_values_,
-    compose_header_, confirm_matches_, decode_checksum_, decode_value_, encode_entry_,
+    compose_header_, confirm_matches_, decode_checksum_, decode_value_,
     values_to_basic_, write_frame_,
 };
 
@@ -559,6 +559,7 @@ mod tests_ {
 
     use crate::handshake::opts::BasicOpts;
 
+    use super::wire_::encode_entry_;
     use super::*;
     /// 目的：验证写侧基础项校验只接受 `>= 1`，`0` 与「缺省」分别被拒 / 放行。
     ///

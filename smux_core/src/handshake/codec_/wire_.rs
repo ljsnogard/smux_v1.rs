@@ -1,51 +1,5 @@
 //! 握手帧的写侧：逐字段编码、校验和与基础项转换。
 
-//! 握手帧的编解码：`FrameReader` 驱动 sans-IO 状态机，写侧直接作用于 [`TrBuffWrite`]。
-//!
-//! 本模块把 [`crate::handshake`] 模块文档 §4、§6 的线格式实现为两组操作：
-//!
-//! - [`FrameReader`]：**逐字节**驱动 [`parser_`](crate::handshake::parser_) 的
-//!   sans-IO 状态机——先读到 `magic` 与**算法预告**，随后**逐条**产出协商条目，
-//!   读到校验头即完成 `crc` 一票否决的校验。解码规则一行都不在本模块里，
-//!   本模块只负责「按 1 字节去读、把结论交给调用方」；
-//! - [`write_frame_`]：逐字段把一帧写进字节流，边写边增量计算 `crc`。
-//!
-//! # 为什么可以「不保存整帧」
-//!
-//! 帧没有长度字段（见模块文档 §4）：`magic` 之后是 1 字节**算法预告**，随后是
-//! 任意多个条目，帧尾是 1 字节**校验头**（定界符，宣告条目区结束）与
-//! 2/3/4 字节 `crc`。由此得到两条关键性质：
-//!
-//! 1. **单趟增量校验**：算法在帧首就已确定，读到哪个字节就喂进同一个校验状态，
-//!    到帧尾 `finalize` 比较即可——既不需要同时维护多个候选算法，也不需要保存
-//!    整帧；
-//! 2. **逐条目流式解析**：每个条目的宽度只由它自己的 `header` 决定，因此读到
-//!    一条就能立刻解析、立刻交给协商方，内存占用与帧长、条目数量**无关**。
-//!
-//! 内存因此与**帧长、条目数量都无关**：
-//!
-//! - 基础项是定长整数，最多 8 字节，直接在定长栈缓冲上解码，**不留存原始字节**；
-//!   5 个基础键各有一个定长槽位；
-//! - 扩展条目在 v1 中是保留键，读到键就拒绝，因此目前**没有任何**按声明长度
-//!   申请缓冲的路径。将来启用时会先校验「声明长度 ≤ 内部上限」再准备等长
-//!   缓冲，这一步必须在读负载**之前**发生（`dev-notes.md` D2）；
-//! - 校验只维护一个 [`CrcDigest`]（增量状态由 `crc` crate 提供，本模块不实现
-//!   CRC 数学）。
-//!
-//! 结论：本模块不存在任何「按帧长申请缓冲」或「先收完整帧」的代码路径。
-//!
-//! # 索取粒度：恒为 1 字节
-//!
-//! [`FrameReader`] 只调 [`ReadCursor::read_byte_async_`]，因此对底层环的 `Demand`
-//! 下限恒为 1；写侧用 [`write_all_async_`]，下限同样恒为 1。**容量小到
-//! `buffex::ring` 下限（1 字节）的传输环也能跑完整个握手**——环容量是调用方注入的，
-//! 不该由握手编解码的粒度决定成败。
-//!
-//! 单个条目的 `header` 与 `value` 宽度全部取自 [`NegotiationKey`] 与
-//! [`NegotiationValType`]，本模块不重复描述任何「键 ↔ 字节数」的对应关系；
-//! 算法预告与 [`NegotiationKey::Checksum`] 共用同一套头字节编码（见
-//! [`HandshakeChecksum`]）。
-
 use core::time::Duration;
 
 use abs_buff::TrBuffWrite;
@@ -62,25 +16,8 @@ use crate::{
         },
     },
     wire_io_::write_all_async_,
-    x_deps::{abs_buff, abs_cancel, gen_mcf2},
+    x_deps::{abs_buff, abs_cancel},
 };
-
-/// CRC-16/XMODEM 的规范实例。
-///
-/// `crc::Crc` 内含 256 项查表数据（`Crc<u16>` 520 字节、`Crc<u32>` 1032 字节）。
-/// 把它做成 `static` 有两个好处：
-///
-/// 1. [`HandshakeChecksum`] 只持有引用，枚举从约 1 KB 缩到 16 字节，也不会在
-///    每次 `try_new` / 克隆时复制整张表；
-/// 2. 增量校验拿到的 [`crc::Digest`] 生命周期是 `'static`，于是它能安全地跨
-///    `await` 存放在读状态机里（`dev-notes.md` D3 方案 1）。
-static HANDSHAKE_CRC16: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_XMODEM);
-
-/// CRC-24/BLE 的规范实例；见 [`HANDSHAKE_CRC16`]。
-static HANDSHAKE_CRC24: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_24_BLE);
-
-/// CRC-32/ISO-HDLC 的规范实例；见 [`HANDSHAKE_CRC16`]。
-static HANDSHAKE_CRC32: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC);
 
 /// 逐字段写出一个握手帧。
 ///
@@ -205,7 +142,7 @@ pub(in crate::handshake) fn decode_value_(width: usize, bytes: &[u8]) -> Result<
 ///
 /// 返回 `(val_type, 整个条目的字节)`；有效长度为
 /// `1 + val_type.value_len()`。
-pub(in crate::handshake) fn encode_entry_(key: NegotiationKey, value: usize) -> (NegotiationValType, [u8; 9]) {
+pub(super) fn encode_entry_(key: NegotiationKey, value: usize) -> (NegotiationValType, [u8; 9]) {
     let vl_type = crate::handshake::opts::min_val_type_(value);
     let width = vl_type.value_len();
     let mut out = [0u8; 9];
