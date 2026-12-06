@@ -1,6 +1,6 @@
 [package]
 edition = "2024"
-name = "smux_v1"
+name = "smux_core"
 version = "0.1.0"
 
 description = "流复用协议第一版"

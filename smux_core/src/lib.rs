@@ -9,6 +9,8 @@
 // 结果当「一定成功」使用（见 `connection::ring_::MuxChanBuffAlloc`）。
 // #![feature(try_trait_v2)]
 
+#![no_std]
+
 extern crate alloc;
 
 // 库构建（含集成测试链接的正常库）是 `no_std`；单元测试（`cfg(test)`）保留 std。
