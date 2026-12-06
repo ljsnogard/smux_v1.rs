@@ -4,7 +4,7 @@ use core::future::poll_fn;
 
 use abs_buff::error::{TrTaggedError, WriteErrTag};
 use abs_cancel::TrCancellationToken;
-use bumplist_alloc::{BumpListAlloc, PageSize};
+use bumplist_alloc::{BigPage, BumpListAlloc, MostFullFirst, PageSize};
 use mm_ptr::Owned;
 
 use crate::{
@@ -173,7 +173,7 @@ pub(crate) async fn demux_loop_async_<C, K>(
     // 分配器。载荷缓冲**不**放在这里：一帧可达 `max_packet_size`（协商无上界），
     // 而 `BumpListAlloc` 未开 `big_page` 时不能分配超过一页的块；它仍走注入分配器
     // 上的 `Owned<[u8], _>`（同步分配，整条连接只分配一次）。
-    let bump = BumpListAlloc::new_in(table_alloc, PageSize::P8K)
+    let bump = BumpListAlloc::with_policy::<BigPage<MostFullFirst>>(table_alloc, PageSize::P4K)
         .expect("P8K 页的索引与空闲块放得下，第一页应当可分配");
     // 「已消失」的 dock 列表：复用同一个 `Vec`，分配器就是本循环的 bump。
     let mut gone = alloc::vec::Vec::new_in(&bump);

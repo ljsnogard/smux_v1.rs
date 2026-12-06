@@ -19,7 +19,7 @@ use core::{
 
 use abs_cancel::{NonCancellableToken, TrCancellationToken};
 use abs_smux::dock::TrDock;
-use bumplist_alloc::{BumpListAlloc, PageSize};
+use bumplist_alloc::{BigPage, BumpListAlloc, MostFullFirst, PageSize};
 use mm_ptr::Owned;
 
 use crate::{
@@ -203,7 +203,7 @@ pub(crate) async fn main_loop_async_<C, K>(
     // per-loop bump 方向的已知限制（见 issue #3 的 S1）。
     let bump = {
         let alloc = shared.reg_().registry_alloc_();
-        BumpListAlloc::new_in(alloc, PageSize::P8K)
+        BumpListAlloc::with_policy::<BigPage<MostFullFirst>>(alloc, PageSize::P4K)
             .expect("P8K 页的索引与空闲块放得下，第一页应当可分配")
     };
     // 公共 RX 的整帧暂存：连接一次分配，容量就是一个最大帧。分配器是本循环的
