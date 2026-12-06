@@ -969,45 +969,104 @@ async fn handle_public_frame_<C, K>(
     C: TrConnCfg,
     K: TrCancellationToken,
 {
+    match header.kind() {
+        FrameKind::Close => handle_public_close_::<C, K>(shared, header, cancel).await,
+        FrameKind::Open => {
+            handle_public_open_::<C, K>(shared, public_tx_w, header, payload, cancel).await
+        }
+        FrameKind::Accept | FrameKind::Reject => {
+            handle_public_establish_::<C, K>(shared, header, payload, cancel).await
+        }
+        _ => {}
+    }
+}
+
+/// `CLOSE` 帧：把对端 `FIN` / `RESET` 记到子流状态并叫醒对应的等待者。
+async fn handle_public_close_<C, K>(shared: &MuxShared_<C>, header: &FrameHeader, cancel: &K)
+where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
     let local = header.remote_dock();
     let remote = header.local_dock();
     let now_millis = shared.conn_clock_().now_millis_();
-    match header.kind() {
-        FrameKind::Close => {
-            let owner = shared
-                .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await;
-            let Result::Ok(Option::Some(owner)) = owner else {
-                return;
-            };
-            if header.flags() & flags::K_RESET != 0u8 {
-                owner.set_peer_reset_();
-                owner.notify_tx_progress_();
-            } else {
-                owner.set_peer_fin_();
-                owner.notify_rx_progress_();
-            }
+    let owner = shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await;
+    let Result::Ok(Option::Some(owner)) = owner else {
+        return;
+    };
+    if header.flags() & flags::K_RESET != 0u8 {
+        owner.set_peer_reset_();
+        owner.notify_tx_progress_();
+    } else {
+        owner.set_peer_fin_();
+        owner.notify_rx_progress_();
+    }
+    owner.mark_data_(now_millis);
+    shared.reg_().raise_write_hint_(HINT_W_PEER_CLOSED);
+}
+
+/// `OPEN` 帧：已登记的（响应方）更新身份并投递开场消息；未登记的尝试登记，
+/// 登记失败就回一条 `REJECT`。
+async fn handle_public_open_<C, K>(
+    shared: &MuxShared_<C>,
+    public_tx_w: &mut BufferedTx,
+    header: &FrameHeader,
+    payload: &[u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let local = header.remote_dock();
+    let remote = header.local_dock();
+    let now_millis = shared.conn_clock_().now_millis_();
+    let Some(report) = window_report_(header) else {
+        return;
+    };
+    let owner = shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await;
+    match owner {
+        Result::Ok(Option::Some(owner)) => {
+            let _ = owner.send_on_report_(report);
+            owner.set_peer_opened_();
             owner.mark_data_(now_millis);
-            shared.reg_().raise_write_hint_(HINT_W_PEER_CLOSED);
+            owner.notify_establish_();
+            // 0 字节载荷是响应方握手用的 `OPEN`（只是确认），不携带消息；
+            // 它的 welcome 在随后的 `ACCEPT` 里。真正的空 message 编码是
+            // `0x0000`（2 字节），不会被这条判据跳过。
+            if !payload.is_empty() {
+                let _ = shared
+                    .reg_()
+                    .write_msg_incoming_(
+                        local,
+                        remote,
+                        payload,
+                        shared.pending_msg_cap_(),
+                        cancel.child_token(),
+                    )
+                    .await;
+            }
         }
-        FrameKind::Open => {
-            let Some(report) = window_report_(header) else {
-                return;
-            };
-            let owner = shared
+        Result::Ok(Option::None) => {
+            let cap = shared.pending_msg_cap_();
+            match shared
                 .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await;
-            match owner {
-                Result::Ok(Option::Some(owner)) => {
-                    let _ = owner.send_on_report_(report);
-                    owner.set_peer_opened_();
-                    owner.mark_data_(now_millis);
-                    owner.notify_establish_();
-                    // 0 字节载荷是响应方握手用的 `OPEN`（只是确认），不携带消息；
-                    // 它的 welcome 在随后的 `ACCEPT` 里。真正的空 message 编码是
-                    // `0x0000`（2 字节），不会被这条判据跳过。
+                .reserve_inbound_(
+                    local,
+                    remote,
+                    report,
+                    now_millis,
+                    cap,
+                    cancel.child_token(),
+                )
+                .await
+            {
+                Result::Ok(_) => {
                     if !payload.is_empty() {
                         let _ = shared
                             .reg_()
@@ -1015,90 +1074,72 @@ async fn handle_public_frame_<C, K>(
                                 local,
                                 remote,
                                 payload,
-                                shared.pending_msg_cap_(),
+                                cap,
                                 cancel.child_token(),
                             )
                             .await;
                     }
                 }
-                Result::Ok(Option::None) => {
-                    let cap = shared.pending_msg_cap_();
-                    match shared
-                        .reg_()
-                        .reserve_inbound_(
+                Result::Err(_) => {
+                    let _ = write_control_frame_async_::<C, _>(
+                        public_tx_w,
+                        shared,
+                        &ControlFrame_::with_window_(
+                            FrameKind::Reject,
+                            0u8,
                             local,
                             remote,
-                            report,
-                            now_millis,
-                            cap,
-                            cancel.child_token(),
-                        )
-                        .await
-                    {
-                        Result::Ok(_) => {
-                            if !payload.is_empty() {
-                                let _ = shared
-                                    .reg_()
-                                    .write_msg_incoming_(
-                                        local,
-                                        remote,
-                                        payload,
-                                        cap,
-                                        cancel.child_token(),
-                                    )
-                                    .await;
-                            }
-                        }
-                        Result::Err(_) => {
-                            let _ = write_control_frame_async_::<C, _>(
-                                public_tx_w,
-                                shared,
-                                &ControlFrame_::with_window_(
-                                    FrameKind::Reject,
-                                    0u8,
-                                    local,
-                                    remote,
-                                    Option::None,
-                                ),
-                                &[],
-                                cancel,
-                            )
-                            .await;
-                        }
-                    }
+                            Option::None,
+                        ),
+                        &[],
+                        cancel,
+                    )
+                    .await;
                 }
-                Result::Err(_) => {}
             }
         }
-        FrameKind::Accept | FrameKind::Reject => {
-            let owner = shared
-                .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await;
-            let Result::Ok(Option::Some(owner)) = owner else {
-                return;
-            };
-            let outcome = if header.kind() == FrameKind::Accept {
-                EstablishOutcome_::Accepted
-            } else {
-                EstablishOutcome_::Refused
-            };
-            owner.set_establish_outcome_(outcome);
-            owner.mark_data_(now_millis);
-            let _ = shared
-                .reg_()
-                .write_msg_incoming_(
-                    local,
-                    remote,
-                    payload,
-                    shared.pending_msg_cap_(),
-                    cancel.child_token(),
-                )
-                .await;
-            owner.notify_establish_();
-        }
-        _ => {}
+        Result::Err(_) => {}
     }
+}
+
+/// `ACCEPT` / `REJECT` 帧：记录建流裁决、投递 welcome / 拒绝理由并叫醒等待者。
+async fn handle_public_establish_<C, K>(
+    shared: &MuxShared_<C>,
+    header: &FrameHeader,
+    payload: &[u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let local = header.remote_dock();
+    let remote = header.local_dock();
+    let now_millis = shared.conn_clock_().now_millis_();
+    let owner = shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await;
+    let Result::Ok(Option::Some(owner)) = owner else {
+        return;
+    };
+    let outcome = if header.kind() == FrameKind::Accept {
+        EstablishOutcome_::Accepted
+    } else {
+        EstablishOutcome_::Refused
+    };
+    owner.set_establish_outcome_(outcome);
+    owner.mark_data_(now_millis);
+    let _ = shared
+        .reg_()
+        .write_msg_incoming_(
+            local,
+            remote,
+            payload,
+            shared.pending_msg_cap_(),
+            cancel.child_token(),
+        )
+        .await;
+    owner.notify_establish_();
 }
 
 /// 从 `OPEN` 帧头取出窗口通告。
