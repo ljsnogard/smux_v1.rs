@@ -201,7 +201,8 @@ mod sink_;
 
 #[cfg(feature = "metrics")]
 pub use debug_::{DebugMetrics, DebugSnapshot, K_KIND_SLOTS};
-pub use sink_::{ChannelCloseReason, ConnCloseReason, FrameDir, NoMetrics, TrMetricsSink};
+pub use crate::protocol_::ConnCloseReason;
+pub use sink_::{ChannelCloseReason, FrameDir, NoMetrics, TrMetricsSink};
 
 #[cfg(test)]
 mod tests_;

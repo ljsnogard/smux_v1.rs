@@ -73,13 +73,12 @@ use mm_ptr::Shared;
 
 use crate::{
     connection::{
-        Dock, TrConnAllocCfg,
-        error_::MuxError,
+        Dock, MuxError, TrConnAllocCfg,
         mux_connection::ChannelRegistry_,
         sync_::NotifySlot_,
     },
     flow_ctrl::{Credit, FlowCtrl, FlowCtrlError, WindowReport},
-    metrics::ConnCloseReason,
+    protocol_::ConnCloseReason,
     x_deps::abs_cancel,
 };
 

@@ -57,9 +57,8 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use mm_ptr::Shared;
 
 use crate::{
-    connection::MuxError,
     metrics::{ChannelCloseReason, ConnCloseReason, FrameDir, TrMetricsSink},
-    protocol_::{Dock, FrameKind},
+    protocol_::{Dock, FrameKind, MuxError},
 };
 
 /// [`DebugSnapshot`] 里「按帧种类」数组的长度。

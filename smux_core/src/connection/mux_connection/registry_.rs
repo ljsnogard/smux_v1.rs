@@ -162,7 +162,7 @@ use crate::{
     },
     flow_ctrl::WindowReport,
     handshake::opts::BasicOpts,
-    metrics::ConnCloseReason,
+    protocol_::ConnCloseReason,
     time::millis_of_,
     x_deps::{abs_cancel, abs_sync::may_break::TrMayBreak},
 };

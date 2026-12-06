@@ -103,10 +103,7 @@
 //! assert_eq!(sink.0.load(Ordering::Relaxed), 1234);
 //! ```
 
-use crate::{
-    connection::MuxError,
-    protocol_::{Dock, FrameKind},
-};
+use crate::protocol_::{ConnCloseReason, Dock, FrameKind, MuxError};
 
 /// 帧与字节的**落地方向**。
 ///
@@ -127,37 +124,6 @@ pub enum FrameDir {
 
     /// 本端收到（读方向）。
     Recv,
-}
-
-/// **连接**关闭的原因。
-///
-/// 与 [`MuxError`] 的三种「断开」对应，但分类口径不同：这里问的是「连接为什么结束」，
-/// 而不是「某次操作返回了什么错误」。`mod.rs` 模块文档 §8 强调过这三种断开不可混用。
-///
-/// # Examples
-///
-/// ```
-/// use smux_core::metrics::ConnCloseReason;
-///
-/// let reason = ConnCloseReason::Transport;
-/// assert_eq!(reason, ConnCloseReason::Transport);
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConnCloseReason {
-    /// 正常收尾：最后一个应用面句柄被丢弃，核心析构并触发三个循环退出。
-    ///
-    /// 「被取消令牌终止的收尾」也归入这一类：那条路径**不**在注册表上留下失败标志，
-    /// 语义上就是正常关闭（见 `session_::fail_mux_loop_` 的文档）。
-    Local,
-
-    /// **对端**主动关闭（收到对端 `CLOSE`，或对端读端正常收尾）。
-    PeerClosed,
-
-    /// 传输层读 / 写错误导致的中断。
-    Transport,
-
-    /// **协议错误**（非法帧、状态机错误、流控违例等）导致连接终止。
-    ProtocolError,
 }
 
 /// **子流**关闭的原因。

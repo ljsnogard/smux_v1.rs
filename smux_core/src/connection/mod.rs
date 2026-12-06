@@ -609,7 +609,6 @@ mod connect_;
 mod control_state_;
 mod dock_binding;
 mod dock_index_;
-mod error_;
 mod frame_;
 mod frame_parser_;
 mod main_loop;
@@ -644,7 +643,7 @@ pub use config_::{
 };
 pub use dock_binding::{BindingError, DockBinding};
 pub use crate::protocol_::{Dock, FrameKind};
-pub use error_::MuxError;
+pub use crate::protocol_::MuxError;
 pub use frame_::{FieldId, FrameHeader, flags};
 pub use mux_connection::{BindError, MuxConnection};
 pub use ring_::{
