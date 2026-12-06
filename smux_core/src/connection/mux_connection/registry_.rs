@@ -510,21 +510,17 @@ where
 }
 
 /// 共享注册表的内部状态。
+///
+/// 这里**不单独保存供取用的分配器句柄**：三个用途的分配器都是 `ChannelRegistry_`
+/// 的锁外字段（索引结构自身持有的分配器克隆属于结构内部状态，不在此列）。
+/// 分配器实现 `AllocatorClone`（克隆等价、`allocate(&self)`），句柄本身没有需要
+/// 互斥的共享可变状态；把它们留在锁内只会让「取分配器」也变成一次等锁。
 struct RegistryInner_<C>
 where
     C: TrConnAllocCfg + 'static,
 {
     /// 协商结果：本层用到配额与拆流宽限期。
     opts_: BasicOpts,
-
-    /// 结构分配器（各索引结构各自持有它的一个克隆）。
-    alloc_: C::RegistryAlloc,
-
-    /// 身份节点分配器（节点与 dock 级 `unbind_requested_` 标志）。
-    owner_alloc_: C::ChanOwnerAlloc,
-
-    /// 数据面本地表分配器（循环建本地表时经 [`ChannelRegistry_::local_table_alloc_`] 取）。
-    table_alloc_: C::LocalTableAlloc,
 
     /// `local_dock` → dock 级簿记。
     docks_: crate::connection::dock_index_::DockBPlusTree_<C::RegistryAlloc, Dock, DockCtx_<C>>,
@@ -691,6 +687,9 @@ where
 
     /// 就地取一个空闲 dock 并**占住它**（调用方须已持写锁）。
     ///
+    /// `owner_alloc` 由调用方从 `ChannelRegistry_.owner_alloc_` 的锁外字段传入：
+    /// 新建 dock 条目需要身份节点分配器，但取这个句柄本身不需要任何锁。
+    ///
     /// 「找」与「占」是同一次调用：这正是自动分配对并发调用者原子化的全部秘密
     /// （见模块文档「自动分配 dock」）。两个来源依次尝试，任一成功即返回：
     ///
@@ -710,7 +709,7 @@ where
     /// # Errors
     ///
     /// 两个来源都空 → [`ReserveErr_::DockInUse`]（候选耗尽）。
-    fn take_free_dock_(&mut self) -> Result<Dock, ReserveErr_> {
+    fn take_free_dock_(&mut self, owner_alloc: &C::ChanOwnerAlloc) -> Result<Dock, ReserveErr_> {
         while let Option::Some(dock) = self.reusable_docks_.pop_front() {
             if !self.is_free_dock_(dock) {
                 // 入池之后才变脏（见上）：池不做就地摘除，只能消费掉它。
@@ -718,7 +717,7 @@ where
             }
             if !self.docks_.contains_key(dock) {
                 self.docks_
-                    .insert(dock, DockCtx_::new_(self.owner_alloc_.clone()));
+                    .insert(dock, DockCtx_::new_(owner_alloc.clone()));
             }
             let ctx = self
                 .docks_
@@ -739,7 +738,7 @@ where
             }
             if !self.docks_.contains_key(dock) {
                 self.docks_
-                    .insert(dock, DockCtx_::new_(self.owner_alloc_.clone()));
+                    .insert(dock, DockCtx_::new_(owner_alloc.clone()));
             }
             let ctx = self
                 .docks_
@@ -1201,9 +1200,18 @@ where
     arena_: ConnArena_<C>,
 
     /// 连接内部结构分配器的**锁外克隆**：临时缓冲（`Owned<[u8], _>`）与 arena 的
-    /// 页来源都用它。取用不必等注册表锁——它与锁内的 `RegistryInner_.alloc_` 指向
-    /// 同一个分配器实例（`AllocatorClone` 语义）。
+    /// 页来源都用它。取用不必等注册表锁：`AllocatorClone` 保证它与各索引结构内部
+    /// 持有的克隆等价（谁分配的块谁都能释放）。
     alloc_: C::RegistryAlloc,
+
+    /// 身份节点分配器的**锁外克隆**：`ChannelOwner_` / `DockBinding_` 等节点在
+    /// 临界区内创建时直接用它，不必为「取一个分配器句柄」额外取锁。
+    owner_alloc_: C::ChanOwnerAlloc,
+
+    /// 数据面本地表分配器的**锁外克隆**：读 / 写循环启动时取一次，用来建各自的
+    /// 本地表。分配器是并发安全的纯句柄，克隆不需要任何互斥（见
+    /// [`ChannelRegistry_::local_table_alloc_`] 的文档）。
+    table_alloc_: C::LocalTableAlloc,
 }
 
 impl<C> Clone for ChannelRegistry_<C>
@@ -1219,6 +1227,8 @@ where
             arena_: self.arena_.clone(),
             // 分配器句柄按值克隆：只加共享计数，不复制分配器状态。
             alloc_: self.alloc_.clone(),
+            owner_alloc_: self.owner_alloc_.clone(),
+            table_alloc_: self.table_alloc_.clone(),
             // 邮箱按值克隆：生产端共享同一条队列，消费端因此有**多个** drain 者。
         }
     }
@@ -1242,13 +1252,17 @@ where
     C: TrConnAllocCfg + 'static,
 {
     /// 取**数据面本地表**的分配器（读 / 写循环按需为本地表分配）。
-    pub(crate) async fn local_table_alloc_<K: TrCancellationToken>(
-        &self,
-        cancel: K,
-    ) -> Result<C::LocalTableAlloc, ReserveErr_> {
-        let mut session = self.root_.inner_.acquire_session();
-        let guard = acquire_read_(&mut session, cancel).await?;
-        Result::Ok(guard.table_alloc_.clone())
+    ///
+    /// # 为什么是同步的
+    ///
+    /// `C::LocalTableAlloc` 的约束是 `AllocatorClone + Send + Sync`：
+    /// `Allocator::allocate` 取 `&self`，且 `AllocatorClone` 保证每个克隆都与原件
+    /// 等价（谁分配的块谁都能释放）。因此「取一个分配器句柄」只是一次引用计数
+    /// `+1`，没有任何需要互斥的共享可变状态。旧实现把它放在注册表的协作式读写锁
+    /// 里、克隆前先取读锁，是把并发安全的分配器当成了普通字段——本方法因此不再
+    /// `await`、不再返回 `Result`，调用方也不会在循环启动时等锁。
+    pub(crate) fn local_table_alloc_(&self) -> C::LocalTableAlloc {
+        self.table_alloc_.clone()
     }
 
     /// 扫描「发送环已排空、等待 main 组 `CLOSE(FIN)`」的子流。
@@ -1267,7 +1281,7 @@ where
     > {
         let mut session = self.root_.inner_.acquire_session();
         let guard = acquire_read_(&mut session, cancel).await?;
-        let mut out = alloc::vec::Vec::new_in(guard.alloc_.clone());
+        let mut out = alloc::vec::Vec::new_in(self.alloc_.clone());
         for (pair, binding) in guard.bindings_.iter() {
             let BindingSlot_::Channel(ctx) = binding else {
                 continue;
@@ -1298,7 +1312,7 @@ where
     > {
         let mut session = self.root_.inner_.acquire_session();
         let guard = acquire_read_(&mut session, cancel).await?;
-        let mut out = alloc::vec::Vec::new_in(guard.alloc_.clone());
+        let mut out = alloc::vec::Vec::new_in(self.alloc_.clone());
         for (pair, binding) in guard.bindings_.iter() {
             let BindingSlot_::Channel(ctx) = binding else {
                 continue;
@@ -1324,8 +1338,8 @@ where
 
     /// 取**连接内部结构分配器**的锁外克隆（临时缓冲 `Owned<[u8], _>` 用）。
     ///
-    /// 这是同步访问器：临时缓冲在循环启动时分配一次、每请求 / 每轮复用，不应为了取
-    /// 一个分配器句柄去等注册表读写锁。
+    /// 分配器是并发安全的纯句柄（`AllocatorClone`），且本字段构造后只读；克隆它
+    /// 不需要任何互斥，因此这是同步访问器，调用方不必为了取分配器去等注册表锁。
     pub(crate) fn registry_alloc_(&self) -> C::RegistryAlloc {
         self.alloc_.clone()
     }
@@ -1374,9 +1388,10 @@ where
     > {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel).await?;
+        let alloc = self.alloc_.clone();
         let inner = &mut *guard;
         inner.reap_wait_close_(now_millis);
-        let mut out = alloc::vec::Vec::new_in(inner.alloc_.clone());
+        let mut out = alloc::vec::Vec::new_in(alloc);
         // 第一步：只动 owner 的状态字（CAS），不改表，因此可以边遍历边收集。
         for (pair, binding) in inner.bindings_.iter() {
             let BindingSlot_::Channel(ctx) = binding else {
@@ -1499,8 +1514,9 @@ where
                 ReadAttachBuf_::<C>::new(),
                 attach_alloc,
             );
-        // 锁外的分配器克隆：注册表根对象持有同一个实例的另一份句柄，`alloc_` 留一份
-        // 给临时缓冲 / arena 页来源同步取用（`alloc` 随后会被 move 进根对象）。
+        // 锁外的分配器句柄：根对象只借用 `alloc` 的一份克隆（`alloc` 随后会被 move
+        // 进根对象），其余三个分配器直接移到锁外字段——分配器本身并发安全，不需要
+        // 任何互斥；放进锁内只会让取分配器也变成一次等锁。
         let alloc_ = alloc.clone();
         // 锁外共享状态与锁内的表放在**同一个根对象**里：每连接一次分配。
         ChannelRegistry_ {
@@ -1513,9 +1529,6 @@ where
                     demux_inbox_rx_,
                     inner_: CooperativeRwLockOwned::new_owned(RegistryInner_ {
                         opts_: opts,
-                        alloc_: alloc.clone(),
-                        owner_alloc_: owner_alloc,
-                        table_alloc_: table_alloc,
                         docks_,
                         reusable_docks_: VecDeque::new_in(alloc.clone()),
                         next_fresh_dock_: Dock::new(K_FIRST_AUTO_DOCK),
@@ -1531,6 +1544,8 @@ where
             loops_: loops,
             arena_,
             alloc_,
+            owner_alloc_: owner_alloc,
+            table_alloc_: table_alloc,
         }
     }
 
@@ -1824,10 +1839,10 @@ where
                 return Result::Err(ReserveErr_::DockChanLimit);
             }
 
-            let state = new_owner_(inner.owner_alloc_.clone());
+            let state = new_owner_(self.owner_alloc_.clone());
             // 建流期 message ring：每个 pending channel 一对（设计稿 §5.10）。
             // 冷路径；容量 / 分配失败与连接建立同级（Q15 的口径）。
-            let (msg_app, msg_main) = new_pending_msg_(msg_cap, inner.alloc_.clone())
+            let (msg_app, msg_main) = new_pending_msg_(msg_cap, self.alloc_.clone())
                 .expect("pending message ring: 容量 / 分配失败与连接建立同级");
             // 两个时钟立刻用「现在」打点：连接的 epoch 可能远早于本条子流的诞生，
             // 从 0 起算会让它第一条扫描就被判空闲超时。
@@ -1838,7 +1853,7 @@ where
             if !inner.docks_.contains_key(local_dock) {
                 inner
                     .docks_
-                    .insert(local_dock, DockCtx_::new_(inner.owner_alloc_.clone()));
+                    .insert(local_dock, DockCtx_::new_(self.owner_alloc_.clone()));
             }
             let dock = inner
                 .docks_
@@ -2078,7 +2093,7 @@ where
     ) -> Result<alloc::vec::Vec<(Dock, Dock), C::RegistryAlloc>, ReserveErr_> {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel.child_token()).await?;
-        let alloc = guard.alloc_.clone();
+        let alloc = self.alloc_.clone();
         let inner = &mut *guard;
         let mut retired_listeners: alloc::vec::Vec<Dock, C::RegistryAlloc> =
             alloc::vec::Vec::new_in(alloc.clone());
@@ -2289,7 +2304,7 @@ where
         if !inner.docks_.contains_key(local_dock) {
             inner
                 .docks_
-                .insert(local_dock, DockCtx_::new_(inner.owner_alloc_.clone()));
+                .insert(local_dock, DockCtx_::new_(self.owner_alloc_.clone()));
         }
         let dock = inner
             .docks_
@@ -2352,7 +2367,7 @@ where
                 if !inner.docks_.contains_key(local_dock) {
                     inner
                         .docks_
-                        .insert(local_dock, DockCtx_::new_(inner.owner_alloc_.clone()));
+                        .insert(local_dock, DockCtx_::new_(self.owner_alloc_.clone()));
                 }
                 if let Option::Some((_, dock)) = inner.docks_.get_mut(local_dock) {
                     dock.pending_return_ = true;
@@ -2392,7 +2407,7 @@ where
         if self.is_closing_() {
             return Result::Err(ReserveErr_::Closing);
         }
-        let dock = guard.take_free_dock_()?;
+        let dock = guard.take_free_dock_(&self.owner_alloc_)?;
         let unbind_ = guard
             .docks_
             .get(dock)
@@ -2435,7 +2450,7 @@ where
             Option::Some(_) => Result::Err(ReserveErr_::DockInUse),
             Option::None => {
                 // 身份节点由调用方注入的分配器建立；它内部零堆分配（入向通知是内联槽）。
-                let rec = new_listener_owner_(inner.owner_alloc_.clone());
+                let rec = new_listener_owner_(self.owner_alloc_.clone());
                 inner
                     .bindings_
                     .insert(listener_key_(local_dock), BindingSlot_::Listener(rec.clone()));
@@ -2487,7 +2502,7 @@ where
         {
             return Result::Err(ReserveErr_::DockInUse);
         }
-        let rec = new_telegraph_owner_(inner.owner_alloc_.clone());
+        let rec = new_telegraph_owner_(self.owner_alloc_.clone());
         inner
             .bindings_
             .insert(telegraph_key_(local_dock), BindingSlot_::Telegraph(rec.clone()));
@@ -4781,4 +4796,27 @@ mod tests_ {
     multi_art_test_!(read_inbox_is_fifo_and_close_rejects_);
 
     multi_art_test_!(read_outgoing_into_buffer_rejects_overlong);
+
+    /// 测试取本地表分配器不需要注册表锁。
+    ///
+    /// - 手段：建一个注册表，先用 `try_write` 占住注册表写锁，再在**持锁状态下**
+    ///   同步调用 `local_table_alloc_` 并用返回的句柄分配一次。
+    /// - 判断：调用立即返回（若它退回「取读锁」的异步访问器，这里会等待本测试自己
+    ///   持有的写锁而挂起），且返回的句柄能在持锁状态下真的分配一次。
+    ///
+    /// Test that obtaining the local-table allocator takes no registry lock.
+    /// - Means: build a registry, hold its write lock with `try_write`, then call
+    ///   `local_table_alloc_` synchronously while the lock is held and allocate once.
+    /// - Criteria: the call returns immediately (a lock-taking async accessor would
+    ///   wait on the write lock this test holds), and the returned allocator works.
+    #[test]
+    fn local_table_alloc_takes_no_registry_lock_() {
+        let registry: ChannelRegistry_<SingleConnAllocCfg> =
+            ChannelRegistry_::new_(BasicOpts::default(), SingleConnAllocCfg::default());
+        let mut session = registry.root_.inner_.acquire_session();
+        let _guard = session.try_write().expect("测试独占注册表写锁");
+        let mut probe = alloc::vec::Vec::new_in(registry.local_table_alloc_());
+        probe.push(1u8);
+        assert_eq!(probe.len(), 1usize);
+    }
 }

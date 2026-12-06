@@ -4,6 +4,7 @@ use core::future::poll_fn;
 
 use abs_buff::error::{TrTaggedError, WriteErrTag};
 use abs_cancel::TrCancellationToken;
+use bumplist_alloc::{BumpListAlloc, PageSize};
 use mm_ptr::Owned;
 
 use crate::{
@@ -145,34 +146,42 @@ pub(crate) async fn demux_loop_async_<C, K>(
     K: TrCancellationToken,
 {
     // 表与事件队列都包进收尾守卫（与复用侧对称；理由见 `MuxLocalGuard_`）。
+    //
+    // 本地表分配器是并发安全的纯句柄（`AllocatorClone`），取它**不需要**等注册表锁：
+    // 整个循环启动阶段只克隆一次，各结构各拿一份。
+    let table_alloc = shared.reg_.local_table_alloc_();
     let mut table: DemuxLocalGuard_<'_, C> = DemuxLocalGuard_ {
-        table: conn::dock_index_::DockBPlusTree_::new_in(lock_or_exit_!(
-            shared.reg_.local_table_alloc_(cancel.child_token())
-        ))
-        .expect("2 KiB B+ 树足以容纳一个 channel 表项"),
+        table: conn::dock_index_::DockBPlusTree_::new_in(table_alloc.clone())
+            .expect("2 KiB B+ 树足以容纳一个 channel 表项"),
         mux_shared: &shared,
     };
     // telegraph 的读表与 channel 分开持有：主循环在自查「哪些端点已被释放」时既要读
     // 它、又要（用同一个分配器）建一个临时集合，同处一个结构体会撞借用检查。
-    let alloc = lock_or_exit_!(shared.reg_.local_table_alloc_(cancel.child_token()));
     // 包进守卫：循环退出时**显式关闭**每个接收环写端（`buffex` 的环半部被 drop 不会
     // 置位关闭标记，少了这一步应用侧正 park 的 `recv_async` 永远醒不过来）。
     let mut tg_table: TgReadGuard_<'_, C> = TgReadGuard_ {
-        table: conn::dock_index_::DockBPlusTree_::new_in(alloc.clone())
+        table: conn::dock_index_::DockBPlusTree_::new_in(table_alloc.clone())
             .expect("2 KiB B+ 树足以容纳一个 telegraph 端点"),
         _use_shared_: core::marker::PhantomData,
     };
     // 自查用的临时集合：复用同一个（每轮先 `clear`）。用本地表分配器的 2 KiB B 树，
     // 不再落到全局 `BTreeSet`；它随循环退出一并归还。
-    let mut tg_live = conn::dock_index_::DockSet_::new_in(alloc.clone())
+    let mut tg_live = conn::dock_index_::DockSet_::new_in(table_alloc.clone())
         .expect("2 KiB B 树足以容纳存活的 telegraph dock");
-    // 「已消失」的 dock 列表：复用同一个 `Vec`，分配器同样取本地表分配器。
-    let mut gone = alloc::vec::Vec::new_in(alloc);
+
+    // 本循环的 scratch bump：只承载「已消失」dock 列表这类小对象，页来源是本地表
+    // 分配器。载荷缓冲**不**放在这里：一帧可达 `max_packet_size`（协商无上界），
+    // 而 `BumpListAlloc` 未开 `big_page` 时不能分配超过一页的块；它仍走注入分配器
+    // 上的 `Owned<[u8], _>`（同步分配，整条连接只分配一次）。
+    let bump = BumpListAlloc::new_in(table_alloc, PageSize::P8K)
+        .expect("P8K 页的索引与空闲块放得下，第一页应当可分配");
+    // 「已消失」的 dock 列表：复用同一个 `Vec`，分配器就是本循环的 bump。
+    let mut gone = alloc::vec::Vec::new_in(&bump);
 
     // 控制帧的暂存：只用于「帧头解析完成、载荷已经整块在环上」之后的取载荷。
     // 连接级环本身已经是暂存，因此这里只需要容纳**一帧**的最大载荷。走注入的结构
     // 分配器（`Owned<[u8], _>`，同步分配），整条连接只分配一次。
-    let Result::Ok(mut payload) = Owned::<[u8], conn::ConnAlloc_<C>>::try_new_slice(
+    let Result::Ok(mut payload) = Owned::<[u8], _>::try_new_slice(
         shared.max_packet_size_,
         |_i, slot| {
             slot.write(0u8);

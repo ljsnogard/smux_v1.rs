@@ -8,6 +8,7 @@ use mm_ptr::Owned;
 
 use crate::{
     connection::{
+        self as conn,
         MuxError, TrConnCfg,
         public_channel_::{ChunkReadState_, PublicChunkIo_},
         ring_::BufferedRx,
@@ -28,7 +29,7 @@ use super::{
     },
     mux_data_::drain_once_,
     mux_tg_::{flush_tg_endpoint_, scan_tg_tx_closed_},
-    shared_::{K_MAX_DATA_CHUNK, MuxShared_, lock_or_exit_},
+    shared_::{K_MAX_DATA_CHUNK, MuxShared_},
     util_::{fail_mux_loop_, race_cancel_, report_conn_failed_},
 };
 
@@ -58,7 +59,7 @@ where
     C: TrConnCfg,
 {
     /// 本地写表：dock 对 → 该子流发送环的**读端**（本循环持有）。
-    table: WriteTable_<crate::connection::ConnAllocCfg_<C>>,
+    table: WriteTable_<conn::ConnAllocCfg_<C>>,
 
     /// 连接共享面（上报关闭与读时钟用）。
     shared: &'a MuxShared_<C>,
@@ -68,7 +69,7 @@ impl<C> core::ops::Deref for MuxLocalGuard_<'_, C>
 where
     C: TrConnCfg,
 {
-    type Target = WriteTable_<crate::connection::ConnAllocCfg_<C>>;
+    type Target = WriteTable_<conn::ConnAllocCfg_<C>>;
 
     fn deref(&self) -> &Self::Target {
         &self.table
@@ -256,22 +257,22 @@ pub(crate) async fn mux_loop_async_<C, K>(
 
     // 表与事件队列都包进收尾守卫：**退出时显式关闭本循环持有的那些半部**。
     // 为什么必须这样做、以及为什么分成两个守卫，见 `MuxLocalGuard_` 的类型文档。
+    //
+    // 本地表分配器是并发安全的纯句柄（`AllocatorClone`），取它**不需要**等注册表锁：
+    // 整个循环启动阶段因此只克隆一次，两张表各拿一份。
+    let table_alloc = shared.reg_.local_table_alloc_();
     let mut table: MuxLocalGuard_<'_, C> = MuxLocalGuard_ {
-        table: crate::connection::dock_index_::DockBPlusTree_::new_in(lock_or_exit_!(
-            shared.reg_.local_table_alloc_(cancel.child_token())
-        ))
-        .expect("2 KiB B+ 树足以容纳一个 channel 表项"),
+        table: conn::dock_index_::DockBPlusTree_::new_in(table_alloc.clone())
+            .expect("2 KiB B+ 树足以容纳一个 channel 表项"),
         shared: &shared,
     };
     // telegraph 的本地写表**单独持有**（不进 `MuxLocalGuard_`）：主循环在同一轮里既要
     // 把 channel 表借给 `handle_write_event_`，又要排空 telegraph——两者若同处一个结构体
     // 就会在 `&mut table.table` 与 `&mut table.tg_table_` 上撞借用检查。它自己的收尾
     // 很简单（关掉每个发送环读端即可），因此不值得为对称再加一个守卫类型。
-    let mut tg_table: TgWriteTable_<crate::connection::ConnAllocCfg_<C>> =
-        crate::connection::dock_index_::DockBPlusTree_::new_in(lock_or_exit_!(
-            shared.reg_.local_table_alloc_(cancel.child_token())
-        ))
-        .expect("2 KiB B+ 树足以容纳一个 telegraph 端点");
+    let mut tg_table: TgWriteTable_<conn::ConnAllocCfg_<C>> =
+        conn::dock_index_::DockBPlusTree_::new_in(table_alloc)
+            .expect("2 KiB B+ 树足以容纳一个 telegraph 端点");
     // 公共 TX 的 chunked 读进度。
     let mut public_read = ChunkReadState_::new_();
     // park 期间被合并提示唤醒时，把掩码带到这里、在下一轮顶部统一处理。
@@ -279,7 +280,7 @@ pub(crate) async fn mux_loop_async_<C, K>(
     // 环段字节的搬出暂存：`clone_items_from_buff` / `move_items_to_buff` 需要一个
     // 连续切片作为中间落点（段本身不能作为 `write_all_async_` 的源）。走注入的结构
     // 分配器（`Owned<[u8], _>`，同步分配），整条连接只分配一次。
-    let Result::Ok(mut scratch) = Owned::<[u8], crate::connection::ConnAlloc_<C>>::try_new_slice(
+    let Result::Ok(mut scratch) = Owned::<[u8], conn::ConnAlloc_<C>>::try_new_slice(
         K_MAX_DATA_CHUNK,
         |_i, slot| {
             slot.write(0u8);
@@ -291,7 +292,7 @@ pub(crate) async fn mux_loop_async_<C, K>(
 
     loop {
         #[cfg(feature = "test-loop-probe")]
-        crate::connection::loop_probe_::mux_tick_();
+        conn::loop_probe_::mux_tick_();
         if cancel.is_cancelled() {
             return;
         }
@@ -429,7 +430,7 @@ pub(crate) async fn mux_loop_async_<C, K>(
         ));
         let mut hint_ready = false;
         let mut public_ready = false;
-        let mut taken_attach: Option<WriteAttach_<crate::connection::ConnAllocCfg_<C>>> =
+        let mut taken_attach: Option<WriteAttach_<conn::ConnAllocCfg_<C>>> =
             Option::None;
         let alive = {
             let cancel_fut = cancel.child_token().cancellation();

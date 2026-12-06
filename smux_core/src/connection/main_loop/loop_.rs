@@ -195,16 +195,25 @@ pub(crate) async fn main_loop_async_<C, K>(
     C: TrConnCfg,
     K: TrCancellationToken,
 {
+    // 本循环的 scratch bump：两个固定暂存（整帧 / message）都从它出，页来源是连接
+    // 结构分配器的**锁外克隆**（`registry_alloc_` 不取锁）。
+    //
+    // 页大小取 P8K：默认协商 `max_packet_size = 4096`，整帧缓冲放得下。更大的协商值
+    // （帧长无上界）在未开 `big_page` 时放不进单页，`try_new_slice` 会失败——这是
+    // per-loop bump 方向的已知限制（见 issue #3 的 S1）。
     let bump = {
         let alloc = shared.reg_().registry_alloc_();
-        BumpListAlloc::new_in(alloc, PageSize::P4K).expect("PageSize::P4K should ok for BumpListAlloc.")
+        BumpListAlloc::new_in(alloc, PageSize::P8K)
+            .expect("P8K 页的索引与空闲块放得下，第一页应当可分配")
     };
-    // 公共 RX 的整帧暂存：连接一次分配，容量就是一个最大帧。走注入的结构分配器
-    // （`Owned<[u8], RegistryAlloc>`，**同步**分配），不再依赖临时对象域。
+    // 公共 RX 的整帧暂存：连接一次分配，容量就是一个最大帧。分配器是本循环的
+    // scratch bump（同步分配），不再依赖临时对象域。
     // 零初始化只是为了拿到已初始化的 `[u8]`；暂存内容随后会被整帧覆盖。
     let Result::Ok(mut rx_scratch) = Owned::<[u8], _>::try_new_slice(
         shared.max_packet_size_(),
-        |_i, slot| { slot.write(0u8); },
+        |_i, slot| {
+            slot.write(0u8);
+        },
         &bump,
     ) else {
         exit_(&ctl);
@@ -212,8 +221,8 @@ pub(crate) async fn main_loop_async_<C, K>(
     };
 
     // 建流期 message 缓冲：每次 `OPEN` / `ACCEPT` / `REJECT` 都要从 message ring
-    // 读一条载荷；它属于**重复性**临时分配。这里用注入的结构分配器分配一块固定
-    // 缓冲（整条连接只分配一次），避免每请求一个全局 `Vec`。
+    // 读一条载荷；它属于**重复性**临时分配。这里在循环启动时从 scratch bump 分配
+    // 一块固定缓冲（整条连接只分配一次），避免每请求一个全局 `Vec`。
     let msg_cap = shared.pending_msg_cap_();
     // 缓冲装的是**分块编码**（`*chunk + 0x0000`）：比内容多出每块 2 字节前缀与 2
     // 字节终止块；空 message 也占 2 字节。
@@ -222,7 +231,9 @@ pub(crate) async fn main_loop_async_<C, K>(
     // `cap == 0` 时仍分配 1 字节，避免零长度布局。
     let Result::Ok(mut msg_buf) = Owned::<[u8], _>::try_new_slice(
         msg_framed_cap.max(1usize),
-        |_i, slot| { slot.write(0u8); },
+        |_i, slot| {
+            slot.write(0u8);
+        },
         &bump,
     ) else {
         exit_(&ctl);
