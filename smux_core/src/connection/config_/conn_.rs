@@ -1,29 +1,9 @@
-//! 复用连接的资源策略 [`TrConnCfg`]。
+//! 连接配置：`TrConnCfg`、内建 `DefaultConnCfg` / `CurrentConnCfg` 与传输环容量。
 //!
-//! 上游 [`abs_smux::conf::TrMuxConfig`] 的数据元素类型是自由参数 `T`（本 crate 固定为
-//! `u8`），另只有 `Dock` 关联类型；本 trait 补上
-//! 连接内部还需要、但上游不关心的几样东西：内部结构使用的分配器、流控策略、两条传输
-//! 半边，以及运行时值。公开类型因此只需要 `MuxConnection<C>` 一个参数。
-//!
-//! **没有连接级帧暂存缓冲**：握手的交付物（`Tx` / `Rx`）本身就自带缓冲，连接的内侧
-//! 两个循环直接驱动它们，因此不再需要调用方另交两块缓冲、也不再有一次搬运
-//! （见 `session_` 模块文档）。传输半边因此必须**自己带缓冲**
-//! ——这也正是 [`TrConnCfg::ConnTx`] / [`TrConnCfg::ConnRx`] 要求
-//! `TrProducerState` / `TrConsumerState` 的原因：内侧循环要能非阻塞地问出
-//! 「有多少可读 / 可写、对端是否已经封口」。
-//!
-//! # 缓冲从哪来
-//!
-//! 子流环的缓冲仍由**调用方当场交出**（经 `accept_async` 的 `prepare`），类型是任意
-//! `TrUnique` 的智能指针。连接把它吸收成 `ring_` 模块里的类型无关句柄，内部签名里
-//! 看不到具体指针类型；分配次数与容量都由调用方决定，连接只校验容量是否可用。
+//! 从 `config_` 拆出：这里回答「连接怎么驱动传输、用什么策略与运行时值」，
+//! 分配器配置由 `super::alloc_` 提供。
 
-extern crate alloc;
-
-use core::{
-    alloc::AllocatorClone,
-    marker::PhantomData,
-};
+use core::marker::PhantomData;
 
 use abs_art_facade::{self, DefaultRt_, TrRtCurrent};
 use abs_buff::{
@@ -31,7 +11,7 @@ use abs_buff::{
     buffer::{TrConsumerState, TrProducerState},
 };
 use abs_smux::conf::TrMuxConfig;
-use abs_mm::CoreAlloc;
+use super::alloc_::{SingleConnAllocCfg, TrConnAllocCfg};
 
 use crate::{
     connection::{Dock, pending_msg_::K_PENDING_MSG_CAP_DEFAULT},
@@ -39,133 +19,9 @@ use crate::{
     handshake::agent::HandshakeDelivery,
     metrics::{NoMetrics, TrMetricsSink},
     time::TrTime,
-    x_deps::{abs_buff, abs_mm},
+    x_deps::abs_buff,
 };
 
-
-pub trait TrMuxAllocConfig {
-    /// 连接内部结构的分配器。
-    type RegistryAlloc: AllocatorClone + Send + Sync + 'static;
-
-    /// 身份节点的分配器。
-    type ChanOwnerAlloc: AllocatorClone + Send + Sync + 'static;
-}
-
-/// `smux_core::connection` 内部**所有分配器用途**的聚合。
-///
-/// 每一项对应一类结构，而不是「一个全局分配器」：
-///
-/// - [`Self::RegistryAlloc`]：注册表、索引树、`ControlStateInner_` 等连接内部结构；
-/// - [`Self::ChanOwnerAlloc`]：身份节点（`ChannelOwner_` / `DockBinding_` 等）；
-/// - [`Self::MpmcAlloc`]：会话内 `mpmc_chan` 通道（外层 `Arc` + 等待 chunk）。
-///
-/// **临时对象不走本 trait 的关联类型**：请求完成源（`Tcs_`）放在**每连接一个**的
-/// 连接级 bump arena（`connection::arena_`，页来源是本 trait 的
-/// [`Self::RegistryAlloc`]）里；循环暂存与建流期载荷缓冲同样同步借用
-/// [`Self::RegistryAlloc`]。剩下的项大多服务于要求 `Allocator` / `AllocatorClone`
-/// 的第三方结构，或连接级 `Shared`；已知例外是建流期 message ring，它仍借用
-/// `RegistryAlloc`（第三方 ring 要求 `Allocator`），是否补 `MsgAlloc` 见
-/// `dev-notes/alloc-ownership-20261029-0230.md` 的待拍板项。
-///
-/// 本 trait **不要求 `'static`**；只有 [`Self::MpmcAlloc`] 的 GAT 在 `'a` 上带
-/// 生命周期约束——通道把分配器类型嵌进 `MpmcChan<'static, …>`，需要
-/// `MpmcAlloc<'static>: 'static`，但这条需求停在通道这一层。以后新增分配器用途时
-/// 在这里加 GAT 即可。
-pub trait TrConnAllocCfg
-where
-    Self: TrMuxAllocConfig,
-{
-    /// 会话内 `mpmc_chan` 通道的分配器（外层 `Arc` 与等待 chunk 都用它）。
-    type MpmcAlloc<'a>: AllocatorClone + Send + Sync + 'a
-    where
-        Self: 'a;
-
-    /// `Attach` 交接（`WriteAttach_` / `ReadAttach_`）的分配器。
-    type AttachAlloc: AllocatorClone + Send + Sync + 'static;
-
-    /// 数据面本地表（`WriteTable_` / `ReadTable_` / telegraph 表）的分配器。
-    type LocalTableAlloc: AllocatorClone + Send + Sync + 'static;
-
-    /// 连接核心 / 共享量 / 取消令牌的分配器。
-    type ConnCoreAlloc: AllocatorClone + Send + Sync + 'static;
-
-    /// 公共报文子流（`PublicChannel_` 与两条 ring）的分配器。
-    type PublicAlloc: AllocatorClone + Send + Sync + 'static;
-
-    /// 取结构分配器的一个实例。
-    fn registry_alloc(&self) -> Self::RegistryAlloc;
-
-    /// 取身份节点分配器的一个实例。
-    fn chan_owner_alloc(&self) -> Self::ChanOwnerAlloc;
-
-    /// 取通道分配器的一个实例（交给 `MpmcChan::new_in`）。
-    fn mpmc_alloc(&self) -> Self::MpmcAlloc<'static>;
-
-    /// 取 `Attach` 分配器的实例。
-    fn attach_alloc(&self) -> Self::AttachAlloc;
-
-    /// 取本地表分配器的实例。
-    fn local_table_alloc(&self) -> Self::LocalTableAlloc;
-
-    /// 取连接核心分配器的实例。
-    fn core_alloc(&self) -> Self::ConnCoreAlloc;
-
-    /// 取公共子流分配器的实例。
-    fn public_alloc(&self) -> Self::PublicAlloc;
-}
-
-/// 内建分配器配置：所有用途都用 [`CoreAlloc`]。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SingleConnAllocCfg<A = CoreAlloc>(PhantomData<A>)
-where
-    A: 'static + AllocatorClone + Default + Send + Sync;
-
-impl<A> TrMuxAllocConfig for SingleConnAllocCfg<A>
-where
-    A: 'static + AllocatorClone + Default + Send + Sync,
-{
-    type RegistryAlloc = A;
-    type ChanOwnerAlloc = A;
-}
-
-impl<A> TrConnAllocCfg for SingleConnAllocCfg<A>
-where
-    A: 'static + AllocatorClone + Default + Send + Sync,
-{
-    type MpmcAlloc<'a> = A;
-    type AttachAlloc = A;
-    type LocalTableAlloc = A;
-    type ConnCoreAlloc = A;
-    type PublicAlloc = A;
-
-    fn registry_alloc(&self) -> Self::RegistryAlloc {
-        A::default()
-    }
-
-    fn chan_owner_alloc(&self) -> Self::ChanOwnerAlloc {
-        A::default()
-    }
-
-    fn mpmc_alloc(&self) -> Self::MpmcAlloc<'static> {
-        A::default()
-    }
-
-    fn attach_alloc(&self) -> Self::AttachAlloc {
-        A::default()
-    }
-
-    fn local_table_alloc(&self) -> Self::LocalTableAlloc {
-        A::default()
-    }
-
-    fn core_alloc(&self) -> Self::ConnCoreAlloc {
-        A::default()
-    }
-
-    fn public_alloc(&self) -> Self::PublicAlloc {
-        A::default()
-    }
-}
 
 /// **连接的传输环容量**（推荐值）：调用方自己造传输环时可以参考它。
 ///
@@ -377,7 +233,7 @@ where
 /// [`TrPrepareRing`](abs_smux::chan::TrPrepareRing)。
 pub const K_DEFAULT_CHANNEL_RING_CAPACITY: usize = 4096usize;
 
-/// 默认配置：`u8` 数据、[`Dock`] dock、[`CoreAlloc`] 分配、[`DefaultPolicy`]
+/// 默认配置：`u8` 数据、[`Dock`] dock、[`CoreAlloc`](crate::x_deps::abs_mm::CoreAlloc) 分配、[`DefaultPolicy`]
 /// 流控。
 ///
 /// 泛型参数 `Rt` 是**运行时值**，默认取本 crate 的
