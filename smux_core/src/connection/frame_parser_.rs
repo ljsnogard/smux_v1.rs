@@ -68,12 +68,13 @@ use crate::{
     connection::{
         Dock, MuxError,
         frame_::{
-            FieldId, FrameHeader, FrameKind, decode_dock_field_, decode_dock_field_lenient_,
+            FieldId, FrameHeader, decode_dock_field_, decode_dock_field_lenient_,
             flags, flags_from_frame_head_, requires_window_report_,
         },
     },
     flow_ctrl::{Credit, RecvTotal},
     handshake::opts::NegotiationValType as FieldValType,
+    protocol_::FrameKind,
     wire_io_::{CursorError, ReadCursor},
     x_deps::{abs_buff, abs_cancel},
 };

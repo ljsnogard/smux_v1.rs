@@ -10,8 +10,9 @@
 //! 也不必与并行执行的用例协调。
 
 use crate::{
-    connection::{Dock, FrameKind, MuxError},
+    connection::MuxError,
     metrics::{FrameDir, NoMetrics, TrMetricsSink},
+    protocol_::{Dock, FrameKind},
 };
 
 /// 测试 `NoMetrics` 是**完全空操作**：调遍每一个方法都不 panic、也不产生任何状态。

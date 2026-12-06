@@ -103,7 +103,10 @@
 //! assert_eq!(sink.0.load(Ordering::Relaxed), 1234);
 //! ```
 
-use crate::connection::{Dock, FrameKind, MuxError};
+use crate::{
+    connection::MuxError,
+    protocol_::{Dock, FrameKind},
+};
 
 /// 帧与字节的**落地方向**。
 ///

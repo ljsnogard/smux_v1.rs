@@ -633,7 +633,6 @@ mod test_support_;
 #[cfg(feature = "test-loop-probe")]
 pub mod loop_probe_;
 
-mod types_;
 mod util_;
 
 pub use channel_handle::{ChannelHandle, HandleError};
@@ -644,15 +643,15 @@ pub use config_::{
     TrConnCfg, TrMuxAllocConfig,
 };
 pub use dock_binding::{BindingError, DockBinding};
+pub use crate::protocol_::{Dock, FrameKind};
 pub use error_::MuxError;
-pub use frame_::{FieldId, FrameHeader, FrameKind, flags};
+pub use frame_::{FieldId, FrameHeader, flags};
 pub use mux_connection::{BindError, MuxConnection};
 pub use ring_::{
     BufferedChannel, BufferedRx, BufferedTx, MuxChanBuff_, MuxChanBuffOwnedBy, RingBuildErr,
     new_buffered_channel,
 };
 pub use telegraph::{DemandErr, Receiver, RecvDatagram, Sender, Telegraph, TelegraphError};
-pub use types_::Dock;
 
 
 pub(crate) use chan_cfg_::MpmcChanCfg_;
