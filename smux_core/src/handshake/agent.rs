@@ -34,7 +34,10 @@
 use core::marker::PhantomData;
 
 use abs_async_iter::TrAsyncIterator;
-use abs_buff::{TrBuffFlush, TrBuffRead, TrBuffWrite};
+use abs_buff::{
+    TrBuffFlush, TrBuffRead, TrBuffWrite,
+    error::{ReadErrTag, TrTaggedError},
+};
 use abs_cancel::{TrCancellationToken, TrMayCancel};
 use gen_mcf2::gen_may_cancel_future;
 
@@ -254,6 +257,23 @@ mod io_;
 
 use io_::{negotiate_async, send_reject_quietly_, write_flush_frame_async_};
 
+/// 开始逐字节读一个握手帧：构造 [`FrameReader`] 并把底层读错误映射为协议错误。
+///
+/// 四个读入口（invite / listen × 首帧 / CONFIRM）共用；`WE` 由调用方的返回类型推断。
+async fn begin_reader_<'f, R, K, WE>(
+    rx: &'f mut R,
+    cancel: K,
+) -> Result<FrameReader<'f, R, K>, HandshakeError<R::Err, WE>>
+where
+    R: TrBuffRead<u8> + 'f,
+    R::Err: TrTaggedError<ReadErrTag>,
+    K: TrCancellationToken,
+{
+    FrameReader::begin_async_(rx, cancel)
+        .await
+        .map_err(from_read_frame_err_)
+}
+
 /// 发起方状态机实现；对外经 [`HandshakeAgent::invite_async`] 使用。
 #[gen_may_cancel_future(HandshakeInvite, pub)]
 async fn handshake_invite_async_<'f, W, R, I, D, K>(
@@ -299,10 +319,7 @@ where
     ).await?;
 
     // 2. 等待 ACCEPT：先判 magic，再**边收边判**条目。
-    let mut reader = FrameReader::
-        begin_async_(&mut rx, cancel.child_token())
-        .await
-        .map_err(from_read_frame_err_)?;
+    let mut reader = begin_reader_(&mut rx, cancel.child_token()).await?;
     if reader.magic_() == K_REJECT_MAGIC {
         return Result::Err(HandshakeError::PeerRejected);
     }
@@ -348,9 +365,7 @@ where
     ).await?;
 
     // 5. 等待等待方的空 CONFRM。
-    let mut done = FrameReader::begin_async_(&mut rx, cancel.child_token())
-        .await
-        .map_err(from_read_frame_err_)?;
+    let mut done = begin_reader_(&mut rx, cancel.child_token()).await?;
     if done.magic_() != K_CONFRM_MAGIC {
         return Result::Err(HandshakeError::InvalidMagic);
     }
@@ -395,10 +410,7 @@ where
     }
 
     // 1. 等待 INVITE，并**边收边判**。
-    let mut reader = FrameReader
-        ::begin_async_(&mut rx, cancel.child_token())
-        .await
-        .map_err(from_read_frame_err_)?;
+    let mut reader = begin_reader_(&mut rx, cancel.child_token()).await?;
     if reader.magic_() != K_INVITE_MAGIC {
         return Result::Err(HandshakeError::InvalidMagic);
     }
@@ -429,9 +441,7 @@ where
     ).await?;
 
     // 4. 等待并校验 CONFIRM（协议层逐值比较，不再走协商器）。
-    let mut confirm = FrameReader::begin_async_(&mut rx, cancel.child_token())
-        .await
-        .map_err(from_read_frame_err_)?;
+    let mut confirm = begin_reader_(&mut rx, cancel.child_token()).await?;
     if confirm.magic_() != K_CONFRM_MAGIC {
         send_reject_quietly_::<W, R::Err, _>(&mut tx, &empty, cancel).await;
         return Result::Err(HandshakeError::InvalidMagic);
