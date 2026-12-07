@@ -10,8 +10,8 @@
 //! 也不必与并行执行的用例协调。
 
 use crate::{
-    connection::{Dock, FrameKind, MuxError},
     metrics::{FrameDir, NoMetrics, TrMetricsSink},
+    protocol_::{Dock, FrameKind, MuxError},
 };
 
 /// 测试 `NoMetrics` 是**完全空操作**：调遍每一个方法都不 panic、也不产生任何状态。
@@ -55,11 +55,11 @@ fn no_metrics_is_a_total_no_op_() {
 #[cfg(feature = "metrics")]
 mod debug_ {
     use crate::{
-        connection::{Dock, FrameKind, MuxError},
         metrics::{
             ChannelCloseReason, ConnCloseReason, DebugMetrics, DebugSnapshot, FrameDir,
             TrMetricsSink,
         },
+        protocol_::{Dock, FrameKind, MuxError},
     };
 
     /// 测试内置采集器的会计：**按帧种类分桶**、总量、以及 [`DebugMetrics::reset`] 的清零。

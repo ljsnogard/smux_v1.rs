@@ -43,4 +43,5 @@
 
 mod halves_;
 
+pub(crate) use halves_::ChannelTxInit_;
 pub use halves_::{ChannelRx, ChannelTx};

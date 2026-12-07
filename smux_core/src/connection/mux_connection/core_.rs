@@ -183,7 +183,10 @@ where
         &self.reg_
     }
 
-    /// 第 `idx` 个循环的取消令牌（`0` = 解复用、`1` = 复用、`2` = 计时）。
+    /// 第 `idx` 个循环的取消令牌。
+    ///
+    /// 下标取 `K_LOOP_DEMUX` / `K_LOOP_MUX` / `K_LOOP_TIMER` / `K_LOOP_MAIN`，
+    /// 不要写裸数字。
     pub(crate) fn loop_token_(&self, idx: usize) -> CancelToken_<crate::connection::ConnCoreAlloc_<C>> {
         self.loops_[idx].clone()
     }

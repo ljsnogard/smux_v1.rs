@@ -162,7 +162,7 @@ use crate::{
     },
     flow_ctrl::WindowReport,
     handshake::opts::BasicOpts,
-    metrics::ConnCloseReason,
+    protocol_::ConnCloseReason,
     time::millis_of_,
     x_deps::{abs_cancel, abs_sync::may_break::TrMayBreak},
 };
@@ -1170,6 +1170,21 @@ pub(crate) type ReadAttachRecvAsync_<'f, C> = RecvAsync<
     MpmcChanCfg_<<C as TrConnAllocCfg>::AttachAlloc>,
     ATTACH_INBOX_CAP,
 >;
+
+/// 四个循环取消令牌在 `ChannelRegistry_.loops_` 里的下标。
+///
+/// 顺序与 [`ChannelRegistry_::new_`] 的数组初始化一致。所有 `loop_token_` 调用点都
+/// 用这组常量而不是裸数字——「0 是解复用、3 是 main」这类约定不应散落在调用点。
+pub(crate) const K_LOOP_DEMUX: usize = 0usize;
+
+/// 复用（写）循环。
+pub(crate) const K_LOOP_MUX: usize = 1usize;
+
+/// 计时（保活 / 空闲超时）循环。
+pub(crate) const K_LOOP_TIMER: usize = 2usize;
+
+/// 控制面（`main_loop`）循环。
+pub(crate) const K_LOOP_MAIN: usize = 3usize;
 
 /// 身份表 / dock 索引 / 会话通道的注册表句柄。
 ///
@@ -4376,8 +4391,8 @@ mod tests_ {
         let registry = ChannelRegistry_::new_(BasicOpts::default(), SingleConnAllocCfg::default());
         assert!(!registry.is_failed_t_()
             .await);
-        let read_loop = registry.loop_token_(0usize);
-        let write_loop = registry.loop_token_(1usize);
+        let read_loop = registry.loop_token_(K_LOOP_DEMUX);
+        let write_loop = registry.loop_token_(K_LOOP_MUX);
         assert!(
             !TrCancellationToken::is_cancelled(&read_loop)
                 && !TrCancellationToken::is_cancelled(&write_loop)

@@ -73,13 +73,12 @@ use mm_ptr::Shared;
 
 use crate::{
     connection::{
-        Dock, TrConnAllocCfg,
-        error_::MuxError,
+        Dock, MuxError, TrConnAllocCfg,
         mux_connection::ChannelRegistry_,
         sync_::NotifySlot_,
     },
     flow_ctrl::{Credit, FlowCtrl, FlowCtrlError, WindowReport},
-    metrics::ConnCloseReason,
+    protocol_::ConnCloseReason,
     x_deps::abs_cancel,
 };
 
@@ -350,6 +349,21 @@ const K_NOTICE_CLOSING: u32 = 2u32;
 /// 连接级失败的种类码（低 4 位放 [`ConnCloseReason`] 的编码）。
 const K_NOTICE_CONN_FAILED: u32 = 0x10u32;
 
+/// 通知槽低位里 [`ConnCloseReason`] 编码的掩码（低 4 位）。
+const K_NOTICE_REASON_MASK: u32 = 0x0Fu32;
+
+/// [`ConnCloseReason::Local`] 在通知槽里的编码。
+const K_REASON_LOCAL: u32 = 1u32;
+
+/// [`ConnCloseReason::PeerClosed`] 在通知槽里的编码。
+const K_REASON_PEER_CLOSED: u32 = 2u32;
+
+/// [`ConnCloseReason::Transport`] 在通知槽里的编码。
+const K_REASON_TRANSPORT: u32 = 3u32;
+
+/// [`ConnCloseReason::ProtocolError`] 在通知槽里的编码。
+const K_REASON_PROTOCOL_ERROR: u32 = 4u32;
+
 /// 把一条通知编码进槽位字：高 8 位优先级、低位种类与载荷。
 ///
 /// `ConnCloseReason` 只有 4 个无字段变体，因此低 4 位就装得下——这也是 [`AtomicU32`]
@@ -375,7 +389,7 @@ const fn decode_notice_(raw: u32) -> Option<ChannelNotice> {
     }
     if raw & K_NOTICE_CONN_FAILED != 0u32 {
         return Option::Some(ChannelNotice::ConnFailed(decode_conn_reason_(
-            raw & 0x0fu32,
+            raw & K_NOTICE_REASON_MASK,
         )));
     }
     if raw & K_NOTICE_IDLE_TIMEOUT != 0u32 {
@@ -390,19 +404,19 @@ const fn decode_notice_(raw: u32) -> Option<ChannelNotice> {
 /// [`ConnCloseReason`] 的锁外编码（只用于通知槽的低 4 位）。
 const fn encode_conn_reason_(kind: ConnCloseReason) -> u32 {
     match kind {
-        ConnCloseReason::Local => 1u32,
-        ConnCloseReason::PeerClosed => 2u32,
-        ConnCloseReason::Transport => 3u32,
-        ConnCloseReason::ProtocolError => 4u32,
+        ConnCloseReason::Local => K_REASON_LOCAL,
+        ConnCloseReason::PeerClosed => K_REASON_PEER_CLOSED,
+        ConnCloseReason::Transport => K_REASON_TRANSPORT,
+        ConnCloseReason::ProtocolError => K_REASON_PROTOCOL_ERROR,
     }
 }
 
 /// [`encode_conn_reason_`] 的逆；未知值按「协议错误」处理（防御，正常不会出现）。
 const fn decode_conn_reason_(code: u32) -> ConnCloseReason {
     match code {
-        1u32 => ConnCloseReason::Local,
-        2u32 => ConnCloseReason::PeerClosed,
-        3u32 => ConnCloseReason::Transport,
+        K_REASON_LOCAL => ConnCloseReason::Local,
+        K_REASON_PEER_CLOSED => ConnCloseReason::PeerClosed,
+        K_REASON_TRANSPORT => ConnCloseReason::Transport,
         _ => ConnCloseReason::ProtocolError,
     }
 }
@@ -1343,18 +1357,24 @@ impl TgLenQueue_ {
     }
 }
 
+/// 长度队列条目里「载荷长度」占的位数（dock 占高 32 位）。
+const K_ENTRY_LEN_BITS: usize = 32usize;
+
+/// 长度队列条目里「载荷长度」的位掩码（低 32 位）。
+const K_ENTRY_LEN_MASK: u64 = 0xffff_ffffu64;
+
 /// 把 `(目的 dock, 载荷长度)` 打包进一个 `usize`（高 32 位 dock、低 32 位长度）。
 fn pack_entry_(remote_dock: Dock, len: usize) -> usize {
     let dock = u64::from(remote_dock.value());
-    let len = len as u64 & 0xffff_ffffu64;
-    ((dock << 32usize) | len) as usize
+    let len = len as u64 & K_ENTRY_LEN_MASK;
+    ((dock << K_ENTRY_LEN_BITS) | len) as usize
 }
 
 /// [`pack_entry_`] 的逆操作。
 fn unpack_entry_(packed: usize) -> (Dock, usize) {
     let packed = packed as u64;
-    let dock = (packed >> 32usize) as u32;
-    let len = (packed & 0xffff_ffffu64) as usize;
+    let dock = (packed >> K_ENTRY_LEN_BITS) as u32;
+    let len = (packed & K_ENTRY_LEN_MASK) as usize;
     (Dock::new(dock), len)
 }
 

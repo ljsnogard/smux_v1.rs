@@ -27,7 +27,9 @@ use crate::{
 };
 use super::{
     core_::MuxCore,
-    registry_::{ChannelRegistry_, ReserveErr_},
+    registry_::{
+        ChannelRegistry_, K_LOOP_DEMUX, K_LOOP_MAIN, K_LOOP_MUX, K_LOOP_TIMER, ReserveErr_,
+    },
 };
 
 /// [`TrConnection`](abs_smux::conn::TrConnection) 的错误类型：目前只有 `bind_async`。
@@ -223,7 +225,7 @@ where
                 rx,
                 shared_.clone(),
                 public_rx_w_,
-                core_.loop_token_(0usize),
+                core_.loop_token_(K_LOOP_DEMUX),
             ),
         );
         scope.spawn_local(demux_fut).detach();
@@ -235,7 +237,7 @@ where
                 tx,
                 shared_.clone(),
                 public_tx_r_,
-                core_.loop_token_(1usize),
+                core_.loop_token_(K_LOOP_MUX),
             ),
         );
         scope.spawn_local(mux_fut).detach();
@@ -251,14 +253,14 @@ where
                 control_.clone(),
                 public_tx_w_,
                 public_rx_r_,
-                core_.loop_token_(3usize),
+                core_.loop_token_(K_LOOP_MAIN),
             ),
         );
         scope.spawn_local(main_fut).detach();
 
         let timer_fut = keep_queue_alive_(
             scope.clone(),
-            timer_::timer_loop_async_::<C, _>(shared_, core_.loop_token_(2usize)),
+            timer_::timer_loop_async_::<C, _>(shared_, core_.loop_token_(K_LOOP_TIMER)),
         );
         scope.spawn_local(timer_fut).detach();
 
@@ -392,10 +394,10 @@ where
         // 核心自持一份三个循环的取消令牌：`MuxCore::drop` 因此不必去注册表取锁
         // （那会阻塞，而 `Drop` 可能在任意线程上发生）。
         let loops = [
-            reg.loop_token_(0usize),
-            reg.loop_token_(1usize),
-            reg.loop_token_(2usize),
-            reg.loop_token_(3usize),
+            reg.loop_token_(K_LOOP_DEMUX),
+            reg.loop_token_(K_LOOP_MUX),
+            reg.loop_token_(K_LOOP_TIMER),
+            reg.loop_token_(K_LOOP_MAIN),
         ];
 
         let core = Shared::new(

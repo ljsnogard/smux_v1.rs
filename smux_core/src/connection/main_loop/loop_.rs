@@ -48,7 +48,7 @@ use crate::{
         },
         timer_::{K_TIMER_ACTION_BATCH, TimerAction_},
     },
-    flow_ctrl::{RecvTotal, WindowReport},
+    flow_ctrl::{Credit, RecvTotal, WindowReport},
     metrics::{ChannelCloseReason, FrameDir, TrMetricsSink},
     x_deps::{abs_cancel, abs_smux},
 };
@@ -438,372 +438,466 @@ where
             handle_close_request_::<C>(shared, tick, reply).await;
         }
         MainLoopRequest_::Bind { local_dock, reply } => {
-            if reply.is_abandoned_() {
-                let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(ReserveErr_::Cancelled)));
-                return;
-            }
-            let result = if local_dock.is_unspecified() {
-                shared
-                    .reg_()
-                    .bind_any_dock_(cancel.child_token())
-                    .await
-                    .map(|(dock, unbind_)| MainLoopReply_::Dock { dock, unbind_ })
-            } else {
-                shared
-                    .reg_()
-                    .bind_dock_(local_dock, cancel.child_token())
-                    .await
-                    .map(|(dock, unbind_)| MainLoopReply_::Dock { dock, unbind_ })
-            };
-            // 登记之后才发现等待方已放弃：**回滚刚登记的身份**，否则这个 dock 会
-            // 永久占住（没有句柄能解绑它）。回滚用不可取消令牌：它是收尾动作。
-            if reply.is_abandoned_()
-                && let Result::Ok(MainLoopReply_::Dock { dock, .. }) = &result
-            {
-                let _ = shared
-                    .reg_()
-                    .unbind_dock_(*dock, NonCancellableToken::new())
-                    .await;
-            }
-            let _ = reply.set_(result.map_err(MainLoopErr_::Reserve));
+            handle_bind_::<C, K>(shared, local_dock, reply, cancel).await;
         }
         MainLoopRequest_::Listen {
             local_dock,
             reserve: _reserve,
             reply,
         } => {
-            // `reserve` 仍未用于预分配：入向通知目前内联在身份节点里。
-            if reply.is_abandoned_() {
-                let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(ReserveErr_::Cancelled)));
-                return;
-            }
-            let result = shared
-                .reg_()
-                .reserve_listener_(local_dock, cancel.child_token())
-                .await
-                .map(MainLoopReply_::Listener);
-            if reply.is_abandoned_() {
-                let _ = shared
-                    .reg_()
-                    .release_listener_(local_dock, NonCancellableToken::new())
-                    .await;
-            }
-            let _ = reply.set_(result.map_err(MainLoopErr_::Reserve));
+            handle_listen_::<C, K>(shared, local_dock, _reserve, reply, cancel).await;
         }
-        MainLoopRequest_::ReserveChannel {
-            local_dock,
-            remote_dock,
-            reply,
-        } => {
-            if reply.is_abandoned_() {
-                let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(ReserveErr_::Cancelled)));
-                return;
-            }
-            let now_millis = shared.conn_clock_().now_millis_();
-            let result = shared
-                .reg_()
-                .reserve_channel_(
-                    local_dock,
-                    remote_dock,
-                    now_millis,
-                    shared.pending_msg_cap_(),
-                    cancel.child_token(),
-                )
-                .await
-                .map(|(owner, msg_)| MainLoopReply_::Channel { owner, msg_ });
-            if reply.is_abandoned_() {
-                let _ = shared
-                    .reg_()
-                    .unreserve_channel_(local_dock, remote_dock, NonCancellableToken::new())
-                    .await;
-            }
-            let _ = reply.set_(result.map_err(MainLoopErr_::Reserve));
+        MainLoopRequest_::ReserveChannel { local_dock, remote_dock, reply } => {
+            handle_reserve_channel_::<C, K>(shared, local_dock, remote_dock, reply, cancel).await;
         }
-        MainLoopRequest_::OpenTelegraph {
-            local_dock,
-            reader_,
-            writer_,
-            reply,
-        } => {
-            // 身份登记由 main 做（I3）：`reserve_telegraph_` 产出该端点的身份句柄。
-            let owner = match shared
-                .reg_()
-                .reserve_telegraph_(local_dock, cancel.child_token())
-                .await
-            {
-                Result::Ok(owner) => owner,
-                Result::Err(err) => {
-                    let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(err)));
-                    return;
-                }
-            };
-            // 两个环半部经 **Attach inbox** 交给两个循环（与 channel 的 `Attach` 同一条
-            // 通道，`TgAttach` 事件因此彻底删除）。inbox 满时按背压等空位——环半部是
-            // 一次性资源，不能丢。
-            let write_ok = match shared.reg_().try_push_write_attach_(
-                conn::signal_::WriteAttach_::new_tg_(
-                    local_dock,
-                    owner.clone(),
-                    reader_,
-                ),
-            ) {
-                Result::Ok(()) => true,
-                Result::Err(item) => shared
-                    .reg_()
-                    .push_write_attach_async_(item, cancel.child_token())
-                    .await
-                    .is_ok(),
-            };
-            let read_ok = write_ok
-                && match shared.reg_().try_push_read_attach_(
-                    conn::signal_::ReadAttach_::new_tg_(
-                        local_dock,
-                        owner.clone(),
-                        writer_,
-                    ),
-                ) {
-                    Result::Ok(()) => true,
-                    Result::Err(item) => shared
-                        .reg_()
-                        .push_read_attach_async_(item, cancel.child_token())
-                        .await
-                        .is_ok(),
-                };
-            if !read_ok {
-                // 循环已不在：撤销刚登记的身份，再如实答复 Closed。
-                let _ = shared
-                    .reg_()
-                    .release_telegraph_(local_dock, NonCancellableToken::new())
-                    .await;
-                let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::Closed)));
-                return;
-            }
-            let _ = reply.set_(Result::Ok(MainLoopReply_::Telegraph(owner)));
+        MainLoopRequest_::OpenTelegraph { local_dock, reader_, writer_, reply } => {
+            handle_open_telegraph_::<C, K>(shared, local_dock, reader_, writer_, reply, cancel).await;
         }
         MainLoopRequest_::TakeInbound { local_dock, reply } => {
-            let taken = shared
-                .reg_()
-                .take_pending_inbound_(local_dock, cancel.child_token())
-                .await;
-            match taken {
-                Result::Ok(Option::Some((remote_dock, owner, msg_))) => {
-                    // 答复**之前**先判放弃：`set_` 在 `Abandoned` 上会 drop 结果，
-                    // 那对 message ring 两半来说等于丢失（对端会一直等 `ACCEPT`）。
-                    if reply.is_abandoned_() {
-                        let _ = shared
-                            .reg_()
-                            .restore_pending_inbound_(
-                                local_dock,
-                                remote_dock,
-                                msg_,
-                                NonCancellableToken::new(),
-                            )
-                            .await;
-                        return;
-                    }
-                    let _ = reply.set_(Result::Ok(MainLoopReply_::Inbound(Option::Some((
-                        remote_dock, owner, msg_,
-                    )))));
-                }
-                Result::Ok(Option::None) => {
-                    let _ = reply.set_(Result::Ok(MainLoopReply_::Inbound(Option::None)));
-                }
-                Result::Err(err) => {
-                    let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(err)));
-                }
-            }
+            handle_take_inbound_::<C, K>(shared, local_dock, reply, cancel).await;
         }
-        MainLoopRequest_::Accept {
-            local_dock,
-            remote_dock,
-            owner,
-            role_,
-            initial_window,
-            reply,
-        } => {
-            let msg_len = match shared
-                .reg_()
-                .read_msg_outgoing_into_(local_dock, remote_dock, msg_buf, cancel.child_token())
-                .await
-            {
-                Result::Ok(Option::Some(len)) => len,
-                Result::Ok(Option::None) => 0usize,
-                Result::Err(ReadOutgoingErr_::TooLarge) => {
-                    let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::FrameTooLarge)));
-                    return;
-                }
-                Result::Err(ReadOutgoingErr_::Cancelled) => {
-                    let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::Cancelled)));
-                    return;
-                }
-            };
-            // 没有消息时补 `0x0000`（空 message 的合法编码）；0 字节载荷会让对端
-            // `read_message_async` 永远等不到终止块。
-            let message: &[u8] = if msg_len == 0usize {
-                &K_EMPTY_FRAMED_MESSAGE
-            } else {
-                &msg_buf[..msg_len]
-            };
-            let result = match role_ {
-                EstablishRole_::Initiator => {
-                    write_control_frame_async_::<C, _>(
-                        public_tx_w,
-                        shared,
-                        &ControlFrame_::with_window_(
-                            FrameKind::Open,
-                            0u8,
-                            local_dock,
-                            remote_dock,
-                            Option::Some((0u64 as RecvTotal, initial_window)),
-                        ),
-                        message,
-                        cancel,
-                    )
-                    .await
-                }
-                EstablishRole_::Responder => {
-                    // 对端 `OPEN` 的窗口通告在登记时存下；先装进发送窗口。
-                    match shared
-                        .reg_()
-                        .take_inbound_report_(local_dock, remote_dock, cancel.child_token())
-                        .await
-                    {
-                        Result::Ok(Option::Some(report)) => {
-                            if let Result::Err(err) = owner.send_on_report_(report) {
-                                Result::Err(MuxError::FlowCtrl(err))
-                            } else {
-                                let open = write_control_frame_async_::<C, _>(
-                                    public_tx_w,
-                                    shared,
-                                    &ControlFrame_::with_window_(
-                                        FrameKind::Open,
-                                        0u8,
-                                        local_dock,
-                                        remote_dock,
-                                        Option::Some((0u64 as RecvTotal, initial_window)),
-                                    ),
-                                    &[],
-                                    cancel,
-                                )
-                                .await;
-                                match open {
-                                    Result::Ok(()) => {
-                                        write_control_frame_async_::<C, _>(
-                                            public_tx_w,
-                                            shared,
-                                            &ControlFrame_::with_window_(
-                                                FrameKind::Accept,
-                                                0u8,
-                                                local_dock,
-                                                remote_dock,
-                                                Option::None,
-                                            ),
-                                            message,
-                                            cancel,
-                                        )
-                                        .await
-                                    }
-                                    Result::Err(err) => Result::Err(err),
-                                }
-                            }
-                        }
-                        _ => Result::Err(MuxError::Closed),
-                    }
-                }
-            };
-            match result {
-                Result::Ok(()) => {
-                    if role_ == EstablishRole_::Initiator {
-                        // 发起方的 `OPEN` 已经进公共 TX：此后若应用放弃，对端已经知道
-                        // 这条子流，必须回 `REJECT`（`reap_retired_` 据此判据）。
-                        owner.set_local_open_sent_();
-                    }
-                    if role_ == EstablishRole_::Responder {
-                        owner.set_establish_settled_();
-                    }
-                    let _ = reply.set_(Result::Ok(MainLoopReply_::Unit));
-                }
-                Result::Err(err) => {
-                    let _ = reply.set_(Result::Err(MainLoopErr_::Mux(err)));
-                }
-            }
+        MainLoopRequest_::Accept { local_dock, remote_dock, owner, role_, initial_window, reply } => {
+            handle_accept_::<C, K>(shared, public_tx_w, local_dock, remote_dock, owner, role_, initial_window, reply, msg_buf, cancel).await;
         }
-        MainLoopRequest_::Reject {
-            local_dock,
-            remote_dock,
-            owner,
-            role_,
-            reply,
-        } => {
-            let reason_len = match shared
-                .reg_()
-                .read_msg_outgoing_into_(local_dock, remote_dock, msg_buf, cancel.child_token())
-                .await
-            {
-                Result::Ok(Option::Some(len)) => len,
-                Result::Ok(Option::None) => 0usize,
-                Result::Err(ReadOutgoingErr_::TooLarge) => {
-                    let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::FrameTooLarge)));
-                    return;
-                }
-                Result::Err(ReadOutgoingErr_::Cancelled) => {
-                    let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::Cancelled)));
-                    return;
-                }
-            };
-            let reason: &[u8] = if reason_len == 0usize {
-                &K_EMPTY_FRAMED_MESSAGE
-            } else {
-                &msg_buf[..reason_len]
-            };
-            let result = match role_ {
-                EstablishRole_::Responder => {
-                    let sent = write_control_frame_async_::<C, _>(
-                        public_tx_w,
-                        shared,
-                        &ControlFrame_::with_window_(
-                            FrameKind::Reject,
-                            0u8,
-                            local_dock,
-                            remote_dock,
-                            Option::None,
-                        ),
-                        reason,
-                        cancel,
-                    )
-                    .await;
-                    let _ = shared
-                        .reg_()
-                        .release_channel_(
-                            local_dock,
-                            remote_dock,
-                            shared.conn_clock_().now_millis_(),
-                            cancel.child_token(),
-                        )
-                        .await;
-                    sent
-                }
-                EstablishRole_::Initiator => {
-                    // 发起方还没发过 `OPEN`：对端不知道这条子流，撤销预留即可。
-                    let _ = shared
-                        .reg_()
-                        .unreserve_channel_(local_dock, remote_dock, cancel.child_token())
-                        .await;
-                    Result::Ok(())
-                }
-            };
-            owner.set_establish_settled_();
-            match result {
-                Result::Ok(()) => {
-                    let _ = reply.set_(Result::Ok(MainLoopReply_::Unit));
-                }
-                Result::Err(err) => {
-                    let _ = reply.set_(Result::Err(MainLoopErr_::Mux(err)));
-                }
-            }
+        MainLoopRequest_::Reject { local_dock, remote_dock, owner, role_, reply } => {
+            handle_reject_::<C, K>(shared, public_tx_w, local_dock, remote_dock, owner, role_, reply, msg_buf, cancel).await;
         }
     }
 }
+
+/// 处理 `Bind` 请求。
+async fn handle_bind_<C, K>(
+    shared: &MuxShared_<C>,
+    local_dock: Dock,
+    reply: TcsReply_<conn::ConnAllocCfg_<C>>,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    if reply.is_abandoned_() {
+        let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(ReserveErr_::Cancelled)));
+        return;
+    }
+    let result = if local_dock.is_unspecified() {
+        shared
+            .reg_()
+            .bind_any_dock_(cancel.child_token())
+            .await
+            .map(|(dock, unbind_)| MainLoopReply_::Dock { dock, unbind_ })
+    } else {
+        shared
+            .reg_()
+            .bind_dock_(local_dock, cancel.child_token())
+            .await
+            .map(|(dock, unbind_)| MainLoopReply_::Dock { dock, unbind_ })
+    };
+    // 登记之后才发现等待方已放弃：**回滚刚登记的身份**，否则这个 dock 会
+    // 永久占住（没有句柄能解绑它）。回滚用不可取消令牌：它是收尾动作。
+    if reply.is_abandoned_()
+        && let Result::Ok(MainLoopReply_::Dock { dock, .. }) = &result
+    {
+        let _ = shared
+            .reg_()
+            .unbind_dock_(*dock, NonCancellableToken::new())
+            .await;
+    }
+    let _ = reply.set_(result.map_err(MainLoopErr_::Reserve));
+}
+
+/// 处理 `Listen` 请求。
+async fn handle_listen_<C, K>(
+    shared: &MuxShared_<C>,
+    local_dock: Dock,
+    _reserve: usize,
+    reply: TcsReply_<conn::ConnAllocCfg_<C>>,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    // `reserve` 仍未用于预分配：入向通知目前内联在身份节点里。
+    if reply.is_abandoned_() {
+        let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(ReserveErr_::Cancelled)));
+        return;
+    }
+    let result = shared
+        .reg_()
+        .reserve_listener_(local_dock, cancel.child_token())
+        .await
+        .map(MainLoopReply_::Listener);
+    if reply.is_abandoned_() {
+        let _ = shared
+            .reg_()
+            .release_listener_(local_dock, NonCancellableToken::new())
+            .await;
+    }
+    let _ = reply.set_(result.map_err(MainLoopErr_::Reserve));
+}
+
+/// 处理 `ReserveChannel` 请求。
+async fn handle_reserve_channel_<C, K>(
+    shared: &MuxShared_<C>,
+    local_dock: Dock,
+    remote_dock: Dock,
+    reply: TcsReply_<conn::ConnAllocCfg_<C>>,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    if reply.is_abandoned_() {
+        let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(ReserveErr_::Cancelled)));
+        return;
+    }
+    let now_millis = shared.conn_clock_().now_millis_();
+    let result = shared
+        .reg_()
+        .reserve_channel_(
+            local_dock,
+            remote_dock,
+            now_millis,
+            shared.pending_msg_cap_(),
+            cancel.child_token(),
+        )
+        .await
+        .map(|(owner, msg_)| MainLoopReply_::Channel { owner, msg_ });
+    if reply.is_abandoned_() {
+        let _ = shared
+            .reg_()
+            .unreserve_channel_(local_dock, remote_dock, NonCancellableToken::new())
+            .await;
+    }
+    let _ = reply.set_(result.map_err(MainLoopErr_::Reserve));
+}
+
+/// 处理 `OpenTelegraph` 请求。
+async fn handle_open_telegraph_<C, K>(
+    shared: &MuxShared_<C>,
+    local_dock: Dock,
+    reader_: BufferedRx,
+    writer_: BufferedTx,
+    reply: TcsReply_<conn::ConnAllocCfg_<C>>,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    // 身份登记由 main 做（I3）：`reserve_telegraph_` 产出该端点的身份句柄。
+    let owner = match shared
+        .reg_()
+        .reserve_telegraph_(local_dock, cancel.child_token())
+        .await
+    {
+        Result::Ok(owner) => owner,
+        Result::Err(err) => {
+            let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(err)));
+            return;
+        }
+    };
+    // 两个环半部经 **Attach inbox** 交给两个循环（与 channel 的 `Attach` 同一条
+    // 通道，`TgAttach` 事件因此彻底删除）。inbox 满时按背压等空位——环半部是
+    // 一次性资源，不能丢。
+    let write_ok = match shared.reg_().try_push_write_attach_(
+        conn::signal_::WriteAttach_::new_tg_(
+            local_dock,
+            owner.clone(),
+            reader_,
+        ),
+    ) {
+        Result::Ok(()) => true,
+        Result::Err(item) => shared
+            .reg_()
+            .push_write_attach_async_(item, cancel.child_token())
+            .await
+            .is_ok(),
+    };
+    let read_ok = write_ok
+        && match shared.reg_().try_push_read_attach_(
+            conn::signal_::ReadAttach_::new_tg_(
+                local_dock,
+                owner.clone(),
+                writer_,
+            ),
+        ) {
+            Result::Ok(()) => true,
+            Result::Err(item) => shared
+                .reg_()
+                .push_read_attach_async_(item, cancel.child_token())
+                .await
+                .is_ok(),
+        };
+    if !read_ok {
+        // 循环已不在：撤销刚登记的身份，再如实答复 Closed。
+        let _ = shared
+            .reg_()
+            .release_telegraph_(local_dock, NonCancellableToken::new())
+            .await;
+        let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::Closed)));
+        return;
+    }
+    let _ = reply.set_(Result::Ok(MainLoopReply_::Telegraph(owner)));
+}
+
+/// 处理 `TakeInbound` 请求。
+async fn handle_take_inbound_<C, K>(
+    shared: &MuxShared_<C>,
+    local_dock: Dock,
+    reply: TcsReply_<conn::ConnAllocCfg_<C>>,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let taken = shared
+        .reg_()
+        .take_pending_inbound_(local_dock, cancel.child_token())
+        .await;
+    match taken {
+        Result::Ok(Option::Some((remote_dock, owner, msg_))) => {
+            // 答复**之前**先判放弃：`set_` 在 `Abandoned` 上会 drop 结果，
+            // 那对 message ring 两半来说等于丢失（对端会一直等 `ACCEPT`）。
+            if reply.is_abandoned_() {
+                let _ = shared
+                    .reg_()
+                    .restore_pending_inbound_(
+                        local_dock,
+                        remote_dock,
+                        msg_,
+                        NonCancellableToken::new(),
+                    )
+                    .await;
+                return;
+            }
+            let _ = reply.set_(Result::Ok(MainLoopReply_::Inbound(Option::Some((
+                remote_dock, owner, msg_,
+            )))));
+        }
+        Result::Ok(Option::None) => {
+            let _ = reply.set_(Result::Ok(MainLoopReply_::Inbound(Option::None)));
+        }
+        Result::Err(err) => {
+            let _ = reply.set_(Result::Err(MainLoopErr_::Reserve(err)));
+        }
+    }
+}
+
+/// 从 outgoing message ring 读一条载荷到 `msg_buf`；空消息补合法的 `0x0000`。
+///
+/// `Accept`（开场消息 / welcome）与 `Reject`（理由）共用同一段读法与错误映射：
+/// 0 字节载荷会让对端 `read_message_async` 永远等不到终止块，因此空消息必须
+/// 编码成 `0x0000`。
+async fn read_outgoing_message_<'a, C, K>(
+    shared: &MuxShared_<C>,
+    local_dock: Dock,
+    remote_dock: Dock,
+    msg_buf: &'a mut [u8],
+    cancel: &K,
+) -> Result<&'a [u8], MuxError>
+where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let len = match shared
+        .reg_()
+        .read_msg_outgoing_into_(local_dock, remote_dock, msg_buf, cancel.child_token())
+        .await
+    {
+        Result::Ok(Option::Some(len)) => len,
+        Result::Ok(Option::None) => 0usize,
+        Result::Err(ReadOutgoingErr_::TooLarge) => return Result::Err(MuxError::FrameTooLarge),
+        Result::Err(ReadOutgoingErr_::Cancelled) => return Result::Err(MuxError::Cancelled),
+    };
+    Result::Ok(if len == 0usize {
+        &K_EMPTY_FRAMED_MESSAGE
+    } else {
+        &msg_buf[..len]
+    })
+}
+
+/// 处理 `Accept` 请求：读 message、组并写出 `OPEN` / `ACCEPT`。
+#[allow(clippy::too_many_arguments, reason = "请求字段逐个传入，拆包只会搬移参数")]
+async fn handle_accept_<C, K>(
+    shared: &MuxShared_<C>,
+    public_tx_w: &mut BufferedTx,
+    local_dock: Dock,
+    remote_dock: Dock,
+    owner: conn::owner_::ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
+    role_: EstablishRole_,
+    initial_window: Credit,
+    reply: TcsReply_<conn::ConnAllocCfg_<C>>,
+    msg_buf: &mut [u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let message = match read_outgoing_message_::<C, K>(shared, local_dock, remote_dock, msg_buf, cancel)
+        .await
+    {
+        Result::Ok(message) => message,
+        Result::Err(err) => {
+            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(err)));
+            return;
+        }
+    };
+    let result = match role_ {
+        EstablishRole_::Initiator => {
+            write_control_frame_async_::<C, _>(
+                public_tx_w,
+                shared,
+                &ControlFrame_::with_window_(
+                    FrameKind::Open,
+                    0u8,
+                    local_dock,
+                    remote_dock,
+                    Option::Some((0u64 as RecvTotal, initial_window)),
+                ),
+                message,
+                cancel,
+            )
+            .await
+        }
+        EstablishRole_::Responder => {
+            // 对端 `OPEN` 的窗口通告在登记时存下；先装进发送窗口。
+            match shared
+                .reg_()
+                .take_inbound_report_(local_dock, remote_dock, cancel.child_token())
+                .await
+            {
+                Result::Ok(Option::Some(report)) => {
+                    if let Result::Err(err) = owner.send_on_report_(report) {
+                        Result::Err(MuxError::FlowCtrl(err))
+                    } else {
+                        let open = write_control_frame_async_::<C, _>(
+                            public_tx_w,
+                            shared,
+                            &ControlFrame_::with_window_(
+                                FrameKind::Open,
+                                0u8,
+                                local_dock,
+                                remote_dock,
+                                Option::Some((0u64 as RecvTotal, initial_window)),
+                            ),
+                            &[],
+                            cancel,
+                        )
+                        .await;
+                        match open {
+                            Result::Ok(()) => {
+                                write_control_frame_async_::<C, _>(
+                                    public_tx_w,
+                                    shared,
+                                    &ControlFrame_::with_window_(
+                                        FrameKind::Accept,
+                                        0u8,
+                                        local_dock,
+                                        remote_dock,
+                                        Option::None,
+                                    ),
+                                    message,
+                                    cancel,
+                                )
+                                .await
+                            }
+                            Result::Err(err) => Result::Err(err),
+                        }
+                    }
+                }
+                _ => Result::Err(MuxError::Closed),
+            }
+        }
+    };
+    match result {
+        Result::Ok(()) => {
+            if role_ == EstablishRole_::Initiator {
+                // 发起方的 `OPEN` 已经进公共 TX：此后若应用放弃，对端已经知道
+                // 这条子流，必须回 `REJECT`（`reap_retired_` 据此判据）。
+                owner.set_local_open_sent_();
+            }
+            if role_ == EstablishRole_::Responder {
+                owner.set_establish_settled_();
+            }
+            let _ = reply.set_(Result::Ok(MainLoopReply_::Unit));
+        }
+        Result::Err(err) => {
+            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(err)));
+        }
+    }
+}
+
+/// 处理 `Reject` 请求：读拒绝理由、组并写出 `REJECT`，再释放身份。
+#[allow(clippy::too_many_arguments, reason = "请求字段逐个传入，拆包只会搬移参数")]
+async fn handle_reject_<C, K>(
+    shared: &MuxShared_<C>,
+    public_tx_w: &mut BufferedTx,
+    local_dock: Dock,
+    remote_dock: Dock,
+    owner: conn::owner_::ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
+    role_: EstablishRole_,
+    reply: TcsReply_<conn::ConnAllocCfg_<C>>,
+    msg_buf: &mut [u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let reason = match read_outgoing_message_::<C, K>(shared, local_dock, remote_dock, msg_buf, cancel)
+        .await
+    {
+        Result::Ok(reason) => reason,
+        Result::Err(err) => {
+            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(err)));
+            return;
+        }
+    };
+    let result = match role_ {
+        EstablishRole_::Responder => {
+            let sent = write_control_frame_async_::<C, _>(
+                public_tx_w,
+                shared,
+                &ControlFrame_::with_window_(
+                    FrameKind::Reject,
+                    0u8,
+                    local_dock,
+                    remote_dock,
+                    Option::None,
+                ),
+                reason,
+                cancel,
+            )
+            .await;
+            let _ = shared
+                .reg_()
+                .release_channel_(
+                    local_dock,
+                    remote_dock,
+                    shared.conn_clock_().now_millis_(),
+                    cancel.child_token(),
+                )
+                .await;
+            sent
+        }
+        EstablishRole_::Initiator => {
+            // 发起方还没发过 `OPEN`：对端不知道这条子流，撤销预留即可。
+            let _ = shared
+                .reg_()
+                .unreserve_channel_(local_dock, remote_dock, cancel.child_token())
+                .await;
+            Result::Ok(())
+        }
+    };
+    owner.set_establish_settled_();
+    match result {
+        Result::Ok(()) => {
+            let _ = reply.set_(Result::Ok(MainLoopReply_::Unit));
+        }
+        Result::Err(err) => {
+            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(err)));
+        }
+    }
+}
+
 
 /// 处理一条 `Close` 请求：进入「等待关闭」，把完成源留给 `tick_`。
 ///
@@ -969,136 +1063,213 @@ async fn handle_public_frame_<C, K>(
     C: TrConnCfg,
     K: TrCancellationToken,
 {
-    let local = header.remote_dock();
-    let remote = header.local_dock();
-    let now_millis = shared.conn_clock_().now_millis_();
     match header.kind() {
-        FrameKind::Close => {
-            let owner = shared
-                .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await;
-            let Result::Ok(Option::Some(owner)) = owner else {
-                return;
-            };
-            if header.flags() & flags::K_RESET != 0u8 {
-                owner.set_peer_reset_();
-                owner.notify_tx_progress_();
-            } else {
-                owner.set_peer_fin_();
-                owner.notify_rx_progress_();
-            }
-            owner.mark_data_(now_millis);
-            shared.reg_().raise_write_hint_(HINT_W_PEER_CLOSED);
-        }
+        FrameKind::Close => handle_public_close_::<C, K>(shared, header, cancel).await,
         FrameKind::Open => {
-            let Some(report) = window_report_(header) else {
-                return;
-            };
-            let owner = shared
-                .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await;
-            match owner {
-                Result::Ok(Option::Some(owner)) => {
-                    let _ = owner.send_on_report_(report);
-                    owner.set_peer_opened_();
-                    owner.mark_data_(now_millis);
-                    owner.notify_establish_();
-                    // 0 字节载荷是响应方握手用的 `OPEN`（只是确认），不携带消息；
-                    // 它的 welcome 在随后的 `ACCEPT` 里。真正的空 message 编码是
-                    // `0x0000`（2 字节），不会被这条判据跳过。
-                    if !payload.is_empty() {
-                        let _ = shared
-                            .reg_()
-                            .write_msg_incoming_(
-                                local,
-                                remote,
-                                payload,
-                                shared.pending_msg_cap_(),
-                                cancel.child_token(),
-                            )
-                            .await;
-                    }
-                }
-                Result::Ok(Option::None) => {
-                    let cap = shared.pending_msg_cap_();
-                    match shared
-                        .reg_()
-                        .reserve_inbound_(
-                            local,
-                            remote,
-                            report,
-                            now_millis,
-                            cap,
-                            cancel.child_token(),
-                        )
-                        .await
-                    {
-                        Result::Ok(_) => {
-                            if !payload.is_empty() {
-                                let _ = shared
-                                    .reg_()
-                                    .write_msg_incoming_(
-                                        local,
-                                        remote,
-                                        payload,
-                                        cap,
-                                        cancel.child_token(),
-                                    )
-                                    .await;
-                            }
-                        }
-                        Result::Err(_) => {
-                            let _ = write_control_frame_async_::<C, _>(
-                                public_tx_w,
-                                shared,
-                                &ControlFrame_::with_window_(
-                                    FrameKind::Reject,
-                                    0u8,
-                                    local,
-                                    remote,
-                                    Option::None,
-                                ),
-                                &[],
-                                cancel,
-                            )
-                            .await;
-                        }
-                    }
-                }
-                Result::Err(_) => {}
-            }
+            handle_public_open_::<C, K>(shared, public_tx_w, header, payload, cancel).await
         }
         FrameKind::Accept | FrameKind::Reject => {
-            let owner = shared
-                .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await;
-            let Result::Ok(Option::Some(owner)) = owner else {
-                return;
-            };
-            let outcome = if header.kind() == FrameKind::Accept {
-                EstablishOutcome_::Accepted
-            } else {
-                EstablishOutcome_::Refused
-            };
-            owner.set_establish_outcome_(outcome);
-            owner.mark_data_(now_millis);
-            let _ = shared
-                .reg_()
-                .write_msg_incoming_(
-                    local,
-                    remote,
-                    payload,
-                    shared.pending_msg_cap_(),
-                    cancel.child_token(),
-                )
-                .await;
-            owner.notify_establish_();
+            handle_public_establish_::<C, K>(shared, header, payload, cancel).await
         }
         _ => {}
     }
+}
+
+/// `CLOSE` 帧：把对端 `FIN` / `RESET` 记到子流状态并叫醒对应的等待者。
+async fn handle_public_close_<C, K>(shared: &MuxShared_<C>, header: &FrameHeader, cancel: &K)
+where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let local = header.remote_dock();
+    let remote = header.local_dock();
+    let now_millis = shared.conn_clock_().now_millis_();
+    let owner = shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await;
+    let Result::Ok(Option::Some(owner)) = owner else {
+        return;
+    };
+    if header.flags() & flags::K_RESET != 0u8 {
+        owner.set_peer_reset_();
+        owner.notify_tx_progress_();
+    } else {
+        owner.set_peer_fin_();
+        owner.notify_rx_progress_();
+    }
+    owner.mark_data_(now_millis);
+    shared.reg_().raise_write_hint_(HINT_W_PEER_CLOSED);
+}
+
+/// `OPEN` 帧：已登记的（响应方）更新身份并投递开场消息；未登记的尝试登记，
+/// 登记失败就回一条 `REJECT`。
+async fn handle_public_open_<C, K>(
+    shared: &MuxShared_<C>,
+    public_tx_w: &mut BufferedTx,
+    header: &FrameHeader,
+    payload: &[u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let local = header.remote_dock();
+    let remote = header.local_dock();
+    let owner = shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await;
+    match owner {
+        Result::Ok(Option::Some(owner)) => {
+            handle_public_open_known_::<C, K>(shared, owner, header, payload, cancel).await
+        }
+        Result::Ok(Option::None) => {
+            handle_public_open_new_::<C, K>(shared, public_tx_w, header, payload, cancel).await
+        }
+        Result::Err(_) => {}
+    }
+}
+
+/// `OPEN` 落在**已登记**的子流上：记录对端窗口 / 已打开事实，并投递开场消息。
+async fn handle_public_open_known_<C, K>(
+    shared: &MuxShared_<C>,
+    owner: conn::owner_::ChannelOwner_<conn::ConnChanOwnerAlloc_<C>>,
+    header: &FrameHeader,
+    payload: &[u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let local = header.remote_dock();
+    let remote = header.local_dock();
+    let now_millis = shared.conn_clock_().now_millis_();
+    let Some(report) = window_report_(header) else {
+        return;
+    };
+    let _ = owner.send_on_report_(report);
+    owner.set_peer_opened_();
+    owner.mark_data_(now_millis);
+    owner.notify_establish_();
+    // 0 字节载荷是响应方握手用的 `OPEN`（只是确认），不携带消息；
+    // 它的 welcome 在随后的 `ACCEPT` 里。真正的空 message 编码是
+    // `0x0000`（2 字节），不会被这条判据跳过。
+    if !payload.is_empty() {
+        let _ = shared
+            .reg_()
+            .write_msg_incoming_(
+                local,
+                remote,
+                payload,
+                shared.pending_msg_cap_(),
+                cancel.child_token(),
+            )
+            .await;
+    }
+}
+
+/// `OPEN` 没有对应身份：尝试登记为**入向**子流；登记失败就回 `REJECT`。
+async fn handle_public_open_new_<C, K>(
+    shared: &MuxShared_<C>,
+    public_tx_w: &mut BufferedTx,
+    header: &FrameHeader,
+    payload: &[u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let local = header.remote_dock();
+    let remote = header.local_dock();
+    let now_millis = shared.conn_clock_().now_millis_();
+    let Some(report) = window_report_(header) else {
+        return;
+    };
+    let cap = shared.pending_msg_cap_();
+    match shared
+        .reg_()
+        .reserve_inbound_(
+            local,
+            remote,
+            report,
+            now_millis,
+            cap,
+            cancel.child_token(),
+        )
+        .await
+    {
+        Result::Ok(_) => {
+            if !payload.is_empty() {
+                let _ = shared
+                    .reg_()
+                    .write_msg_incoming_(
+                        local,
+                        remote,
+                        payload,
+                        cap,
+                        cancel.child_token(),
+                    )
+                    .await;
+            }
+        }
+        Result::Err(_) => {
+            let _ = write_control_frame_async_::<C, _>(
+                public_tx_w,
+                shared,
+                &ControlFrame_::with_window_(
+                    FrameKind::Reject,
+                    0u8,
+                    local,
+                    remote,
+                    Option::None,
+                ),
+                &[],
+                cancel,
+            )
+            .await;
+        }
+    }
+}
+
+/// `ACCEPT` / `REJECT` 帧：记录建流裁决、投递 welcome / 拒绝理由并叫醒等待者。
+async fn handle_public_establish_<C, K>(
+    shared: &MuxShared_<C>,
+    header: &FrameHeader,
+    payload: &[u8],
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let local = header.remote_dock();
+    let remote = header.local_dock();
+    let now_millis = shared.conn_clock_().now_millis_();
+    let owner = shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await;
+    let Result::Ok(Option::Some(owner)) = owner else {
+        return;
+    };
+    let outcome = if header.kind() == FrameKind::Accept {
+        EstablishOutcome_::Accepted
+    } else {
+        EstablishOutcome_::Refused
+    };
+    owner.set_establish_outcome_(outcome);
+    owner.mark_data_(now_millis);
+    let _ = shared
+        .reg_()
+        .write_msg_incoming_(
+            local,
+            remote,
+            payload,
+            shared.pending_msg_cap_(),
+            cancel.child_token(),
+        )
+        .await;
+    owner.notify_establish_();
 }
 
 /// 从 `OPEN` 帧头取出窗口通告。
@@ -1395,145 +1566,184 @@ async fn deliver_timer_action_<C, K>(
 {
     match action {
         TimerAction_::Idle => {}
-
         TimerAction_::Finalize {
             local_dock,
             remote_dock,
-        } => {
-            // 复用「应用丢弃发送半边」路径：置 `APP_TX_CLOSED`，写循环在发送环排空后
-            // 置 `TX_DRAINED`，再由本循环组 `CLOSE(FIN)`。
-            let owner = shared
-                .reg_()
-                .channel_owner_(*local_dock, *remote_dock, cancel.child_token())
-                .await;
-            if let Result::Ok(Option::Some(owner)) = owner {
-                let _ = owner.set_app_tx_closed_();
-                shared.reg_().raise_write_hint_(HINT_W_TX_CLOSED);
-            }
-        }
-
+        } => deliver_finalize_::<C, K>(shared, *local_dock, *remote_dock, cancel).await,
         TimerAction_::Pulse {
             local_dock,
             remote_dock,
             report,
-        } => {
-            // `PULSE` 与 `WINDOW_UPDATE` 共用「携带窗口通告」的形状：保活的同时把本端
-            // 接收窗口重同步一次（协议 §7.1）。可重建（下一 tick 会再到期），但这里
-            // 仍然入队而不是丢弃：入队才保证与同批的 CLOSE 保持 FIFO。
-            tick.push_(ControlFrame_::with_window_(
-                FrameKind::Pulse,
-                if report.is_reset() {
-                    flags::K_TOTAL_RESET
-                } else {
-                    0u8
-                },
-                *local_dock,
-                *remote_dock,
-                Option::Some((report.recv_total(), report.window())),
-            ));
-        }
-
+        } => deliver_pulse_::<C>(tick, *local_dock, *remote_dock, report),
         TimerAction_::Abort {
             local_dock,
             remote_dock,
-        } => {
-            let (local, remote) = (*local_dock, *remote_dock);
-            // 1. 先取状态句柄：身份一转宽限态就再也取不到了。
-            let owner = match shared
-                .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await
-            {
-                Result::Ok(owner) => owner,
-                Result::Err(_) => return,
-            };
-            // 2. **先**落宽限态：此后到达的在途帧一律静默丢弃。必须早于本地表动作，
-            //    否则读循环可能把在途数据帧判成「未知子流」而终止整条连接。
-            let _ = shared
-                .reg_()
-                .release_channel_(
-                    local,
-                    remote,
-                    shared.conn_clock_().now_millis_(),
-                    cancel.child_token(),
-                )
-                .await;
-            // 3. 两个方向都记成「协议收尾」：发送环里剩下的字节被主动放弃，接收方向
-            //    也不再收。`mark_released_` 让两侧循环摘本地表（绕过 `claim_release_`
-            //    的两方向判据——空闲超时本就没有「应用收尾」）。
-            if let Option::Some(owner) = owner {
-                owner.set_local_fin_sent_();
-                let _ = owner.claim_local_reset_();
-                owner.mark_released_();
-                owner.notify_both_progress_();
-                let now_millis = shared.conn_clock_().now_millis_();
-                shared.metrics_().on_channel_closed(
-                    local,
-                    remote,
-                    ChannelCloseReason::IdleTimeout,
-                    now_millis.saturating_sub(owner.created_millis_()),
-                );
-            }
-            // 4. 尽力告诉对端两个方向都收尾：`FIN` 关掉对端的接收方向、`RESET` 关掉
-            //    对端的发送方向，一条帧只能表达一个方向，因此发两条（FIFO 保证顺序）。
-            tick.push_(ControlFrame_::plain_(
-                FrameKind::Close,
-                flags::K_FIN,
-                local,
-                remote,
-            ));
-            tick.push_(ControlFrame_::plain_(
-                FrameKind::Close,
-                flags::K_RESET,
-                local,
-                remote,
-            ));
-            // 5. 本地两个循环各自摘表（事实位 `RELEASED`，提示只负责唤醒）。
-            shared.reg_().raise_write_hint_(HINT_W_RELEASED);
-            shared.reg_().raise_read_hint_(HINT_R_RELEASE);
-        }
-
+        } => deliver_abort_::<C, K>(shared, tick, *local_dock, *remote_dock, cancel).await,
         TimerAction_::RejectEstablish {
             local_dock,
             remote_dock,
-        } => {
-            let (local, remote) = (*local_dock, *remote_dock);
-            let owner = match shared
-                .reg_()
-                .channel_owner_(local, remote, cancel.child_token())
-                .await
-            {
-                Result::Ok(owner) => owner,
-                Result::Err(_) => return,
-            };
-            // 对端此刻一定在等裁决，必须明确回 `REJECT` 把它放走。
-            tick.push_(ControlFrame_::plain_(
-                FrameKind::Reject,
-                0u8,
-                local,
-                remote,
-            ));
-            let _ = shared
-                .reg_()
-                .release_channel_(
-                    local,
-                    remote,
-                    shared.conn_clock_().now_millis_(),
-                    cancel.child_token(),
-                )
-                .await;
-            if let Option::Some(owner) = owner {
-                owner.set_establish_settled_();
-                owner.notify_establish_();
-                let now_millis = shared.conn_clock_().now_millis_();
-                shared.metrics_().on_channel_closed(
-                    local,
-                    remote,
-                    ChannelCloseReason::EstablishTimeout,
-                    now_millis.saturating_sub(owner.created_millis_()),
-                );
-            }
-        }
+        } => deliver_reject_establish_::<C, K>(shared, tick, *local_dock, *remote_dock, cancel).await,
+    }
+}
+
+/// `Finalize`：把「应用丢弃发送半边」记到身份上，交由写循环排空后发 `CLOSE(FIN)`。
+async fn deliver_finalize_<C, K>(
+    shared: &MuxShared_<C>,
+    local_dock: Dock,
+    remote_dock: Dock,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    // 复用「应用丢弃发送半边」路径：置 `APP_TX_CLOSED`，写循环在发送环排空后
+    // 置 `TX_DRAINED`，再由本循环组 `CLOSE(FIN)`。
+    let owner = shared
+        .reg_()
+        .channel_owner_(local_dock, remote_dock, cancel.child_token())
+        .await;
+    if let Result::Ok(Option::Some(owner)) = owner {
+        let _ = owner.set_app_tx_closed_();
+        shared.reg_().raise_write_hint_(HINT_W_TX_CLOSED);
+    }
+}
+
+/// `Pulse`：把保活 / 窗口重同步帧排进本轮 tick 缓冲。
+fn deliver_pulse_<C>(
+    tick: &mut MainTickStateOf_<C>,
+    local_dock: Dock,
+    remote_dock: Dock,
+    report: &WindowReport,
+) where
+    C: TrConnCfg,
+{
+    // `PULSE` 与 `WINDOW_UPDATE` 共用「携带窗口通告」的形状：保活的同时把本端
+    // 接收窗口重同步一次（协议 §7.1）。可重建（下一 tick 会再到期），但这里
+    // 仍然入队而不是丢弃：入队才保证与同批的 CLOSE 保持 FIFO。
+    tick.push_(ControlFrame_::with_window_(
+        FrameKind::Pulse,
+        if report.is_reset() {
+            flags::K_TOTAL_RESET
+        } else {
+            0u8
+        },
+        local_dock,
+        remote_dock,
+        Option::Some((report.recv_total(), report.window())),
+    ));
+}
+
+/// `Abort`：空闲超时 / 连接级失败牵连的子流——先落宽限态，再本地摘表并尽力通知对端。
+async fn deliver_abort_<C, K>(
+    shared: &MuxShared_<C>,
+    tick: &mut MainTickStateOf_<C>,
+    local: Dock,
+    remote: Dock,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    // 1. 先取状态句柄：身份一转宽限态就再也取不到了。
+    let owner = match shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await
+    {
+        Result::Ok(owner) => owner,
+        Result::Err(_) => return,
+    };
+    // 2. **先**落宽限态：此后到达的在途帧一律静默丢弃。必须早于本地表动作，
+    //    否则读循环可能把在途数据帧判成「未知子流」而终止整条连接。
+    let _ = shared
+        .reg_()
+        .release_channel_(
+            local,
+            remote,
+            shared.conn_clock_().now_millis_(),
+            cancel.child_token(),
+        )
+        .await;
+    // 3. 两个方向都记成「协议收尾」：发送环里剩下的字节被主动放弃，接收方向
+    //    也不再收。`mark_released_` 让两侧循环摘本地表（绕过 `claim_release_`
+    //    的两方向判据——空闲超时本就没有「应用收尾」）。
+    if let Option::Some(owner) = owner {
+        owner.set_local_fin_sent_();
+        let _ = owner.claim_local_reset_();
+        owner.mark_released_();
+        owner.notify_both_progress_();
+        let now_millis = shared.conn_clock_().now_millis_();
+        shared.metrics_().on_channel_closed(
+            local,
+            remote,
+            ChannelCloseReason::IdleTimeout,
+            now_millis.saturating_sub(owner.created_millis_()),
+        );
+    }
+    // 4. 尽力告诉对端两个方向都收尾：`FIN` 关掉对端的接收方向、`RESET` 关掉
+    //    对端的发送方向，一条帧只能表达一个方向，因此发两条（FIFO 保证顺序）。
+    tick.push_(ControlFrame_::plain_(
+        FrameKind::Close,
+        flags::K_FIN,
+        local,
+        remote,
+    ));
+    tick.push_(ControlFrame_::plain_(
+        FrameKind::Close,
+        flags::K_RESET,
+        local,
+        remote,
+    ));
+    // 5. 本地两个循环各自摘表（事实位 `RELEASED`，提示只负责唤醒）。
+    shared.reg_().raise_write_hint_(HINT_W_RELEASED);
+    shared.reg_().raise_read_hint_(HINT_R_RELEASE);
+}
+
+/// `RejectEstablish`：建流未裁决即超时——回 `REJECT` 放走对端，再释放身份。
+async fn deliver_reject_establish_<C, K>(
+    shared: &MuxShared_<C>,
+    tick: &mut MainTickStateOf_<C>,
+    local: Dock,
+    remote: Dock,
+    cancel: &K,
+) where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let owner = match shared
+        .reg_()
+        .channel_owner_(local, remote, cancel.child_token())
+        .await
+    {
+        Result::Ok(owner) => owner,
+        Result::Err(_) => return,
+    };
+    // 对端此刻一定在等裁决，必须明确回 `REJECT` 把它放走。
+    tick.push_(ControlFrame_::plain_(
+        FrameKind::Reject,
+        0u8,
+        local,
+        remote,
+    ));
+    let _ = shared
+        .reg_()
+        .release_channel_(
+            local,
+            remote,
+            shared.conn_clock_().now_millis_(),
+            cancel.child_token(),
+        )
+        .await;
+    if let Option::Some(owner) = owner {
+        owner.set_establish_settled_();
+        owner.notify_establish_();
+        let now_millis = shared.conn_clock_().now_millis_();
+        shared.metrics_().on_channel_closed(
+            local,
+            remote,
+            ChannelCloseReason::EstablishTimeout,
+            now_millis.saturating_sub(owner.created_millis_()),
+        );
     }
 }
 
@@ -2015,28 +2225,11 @@ mod tests_ {
     /// proving the exactly-once gate is intact.
     #[test]
     fn step_releases_done_channel_() {
-        let (conn, shared) = MuxConnection::<TestMuxConfig_>::new_test_bundle_(
-            HandshakeOpts {
-                basic_opts: BasicOpts::default(),
-            },
-            TestMuxConfig_,
-        );
-        let ctl = conn.core_().control_().clone();
-        let (mut tx_w, _tx_r) =
-            new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
-                .expect("建公共 TX 环");
-        let (_rx_w, mut rx_r) =
-            new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
-                .expect("建公共 RX 环");
-        let mut scratch = [0u8; 256usize];
-        let mut msg_buf = [0u8; 520usize];
-        let mut public_read = MainPublicRead_::new_();
-        let mut tick = MainTickStateOf_::<TestMuxConfig_>::new_();
-        let cancel = NonCancellableToken::new();
+        let mut h = StepHarness_::new_();
         let local = Dock::new(7u32);
         let remote = Dock::new(9u32);
 
-        let (owner, _msg) = block_on_ready_(shared.reg_().reserve_channel_(
+        let (owner, _msg) = block_on_ready_(h.shared.reg_().reserve_channel_(
             local,
             remote,
             0u64,
@@ -2049,21 +2242,11 @@ mod tests_ {
         owner.set_local_fin_sent_();
         owner.set_app_rx_closed_();
         owner.set_local_reset_flushed_();
-        ctl.raise_main_hint_(HINT_MAIN_RELEASE);
-        assert!(block_on_ready_(main_step_::<TestMuxConfig_, _>(
-            &shared,
-            &ctl,
-            &mut tx_w,
-            &mut rx_r,
-            &mut scratch,
-            &mut msg_buf,
-            &mut public_read,
-            &mut tick,
-            &cancel,
-        )));
+        h.ctl.raise_main_hint_(HINT_MAIN_RELEASE);
+        assert!(h.step_());
         assert!(owner.is_released_(), "main 应当释放已完成收尾的身份");
         assert!(
-            block_on_ready_(shared.reg_().is_wait_close_(
+            block_on_ready_(h.shared.reg_().is_wait_close_(
                 local,
                 remote,
                 0u64,
@@ -2076,6 +2259,68 @@ mod tests_ {
             !owner.claim_release_(),
             "释放闸门只允许认领一次，重复扫描不得再次成功"
         );
+    }
+
+    /// 主循环测试的固定装配：无循环连接、两条公共环、各缓冲与 tick 状态。
+    ///
+    /// `main_step_` 的用例都要搭同一套脚手架；集中在这里，用例只关心状态位与
+    /// 断言。`_conn` 只为保活核心：`MuxCore::drop` 会触发循环收尾，测试期间不能
+    /// 提前发生。
+    struct StepHarness_ {
+        _conn: MuxConnection<TestMuxConfig_>,
+        shared: MuxShared_<TestMuxConfig_>,
+        ctl: ControlState_<conn::SingleConnAllocCfg>,
+        tx_w: BufferedTx,
+        rx_r: BufferedRx,
+        scratch: [u8; 256usize],
+        msg_buf: [u8; 520usize],
+        public_read: MainPublicRead_,
+        tick: MainTickStateOf_<TestMuxConfig_>,
+    }
+
+    impl StepHarness_ {
+        fn new_() -> Self {
+            let (conn, shared) = MuxConnection::<TestMuxConfig_>::new_test_bundle_(
+                HandshakeOpts {
+                    basic_opts: BasicOpts::default(),
+                },
+                TestMuxConfig_,
+            );
+            let ctl = conn.core_().control_().clone();
+            let (tx_w, _tx_r) =
+                new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
+                    .expect("建公共 TX 环");
+            let (_rx_w, rx_r) =
+                new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
+                    .expect("建公共 RX 环");
+            StepHarness_ {
+                _conn: conn,
+                shared,
+                ctl,
+                tx_w,
+                rx_r,
+                scratch: [0u8; 256usize],
+                msg_buf: [0u8; 520usize],
+                public_read: MainPublicRead_::new_(),
+                tick: MainTickStateOf_::<TestMuxConfig_>::new_(),
+            }
+        }
+
+        /// 跑一轮 `main_step_`，返回它是否推进了状态。
+        fn step_(&mut self) -> bool {
+            let cancel = NonCancellableToken::new();
+            block_on_ready_(main_step_::<TestMuxConfig_, _>(
+                &self.shared,
+                &self.ctl,
+                &mut self.tx_w,
+                &mut self.rx_r,
+                &mut self.scratch,
+                &mut self.msg_buf,
+                &mut self.public_read,
+                &mut self.tick,
+                &cancel,
+            ))
+        }
     }
 
     /// 测试「应用关读但 RESET 还没上线」的子流不会被 main 提前释放。
@@ -2094,28 +2339,11 @@ mod tests_ {
     /// pending `CLOSE(RESET)` cannot be dropped.
     #[test]
     fn step_waits_for_reset_before_release_() {
-        let (conn, shared) = MuxConnection::<TestMuxConfig_>::new_test_bundle_(
-            HandshakeOpts {
-                basic_opts: BasicOpts::default(),
-            },
-            TestMuxConfig_,
-        );
-        let ctl = conn.core_().control_().clone();
-        let (mut tx_w, _tx_r) =
-            new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
-                .expect("建公共 TX 环");
-        let (_rx_w, mut rx_r) =
-            new_buffered_channel(Owned::new_uninit_slice(64usize, CoreAlloc))
-                .expect("建公共 RX 环");
-        let mut scratch = [0u8; 256usize];
-        let mut msg_buf = [0u8; 520usize];
-        let mut public_read = MainPublicRead_::new_();
-        let mut tick = MainTickStateOf_::<TestMuxConfig_>::new_();
-        let cancel = NonCancellableToken::new();
+        let mut h = StepHarness_::new_();
         let local = Dock::new(11u32);
         let remote = Dock::new(13u32);
 
-        let (owner, _msg) = block_on_ready_(shared.reg_().reserve_channel_(
+        let (owner, _msg) = block_on_ready_(h.shared.reg_().reserve_channel_(
             local,
             remote,
             0u64,
@@ -2126,24 +2354,14 @@ mod tests_ {
         owner.set_local_fin_sent_();
         owner.set_app_rx_closed_();
 
-        ctl.raise_main_hint_(HINT_MAIN_RELEASE);
-        assert!(block_on_ready_(main_step_::<TestMuxConfig_, _>(
-            &shared,
-            &ctl,
-            &mut tx_w,
-            &mut rx_r,
-            &mut scratch,
-            &mut msg_buf,
-            &mut public_read,
-            &mut tick,
-            &cancel,
-        )));
+        h.ctl.raise_main_hint_(HINT_MAIN_RELEASE);
+        assert!(h.step_());
         assert!(
             !owner.is_released_(),
             "RESET 尚未上线时不得释放身份（否则 RESET 会丢）"
         );
         assert!(
-            !block_on_ready_(shared.reg_().is_wait_close_(
+            !block_on_ready_(h.shared.reg_().is_wait_close_(
                 local,
                 remote,
                 0u64,
@@ -2155,18 +2373,8 @@ mod tests_ {
 
         // RESET 上线之后，下一次提示才允许释放。
         owner.set_local_reset_flushed_();
-        ctl.raise_main_hint_(HINT_MAIN_RELEASE);
-        assert!(block_on_ready_(main_step_::<TestMuxConfig_, _>(
-            &shared,
-            &ctl,
-            &mut tx_w,
-            &mut rx_r,
-            &mut scratch,
-            &mut msg_buf,
-            &mut public_read,
-            &mut tick,
-            &cancel,
-        )));
+        h.ctl.raise_main_hint_(HINT_MAIN_RELEASE);
+        assert!(h.step_());
         assert!(owner.is_released_(), "RESET 上线后应当释放身份");
     }
 }

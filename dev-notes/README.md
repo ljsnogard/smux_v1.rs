@@ -58,6 +58,7 @@
 
 | 文档 | 状态 | 一句话 |
 | --- | --- | --- |
+| `code-qual-20261207-1900.md` | **现行（rustqual 重构批次；持续进行）** | 分支 `refactor/code-qual` @ `634bc22`：质量分 62.0%→67.6%、findings 374→323、Coupling 100%、SRP module 11→3、DRY duplicate 6→0；含 33 个提交的维度分组、11 次 `just all` 结果与剩余 backlog |
 | `arena-20261206-0540.md` | **现行（issue #1 方案 A″ 实施记录）** | 删 `sw-scope`：每连接一个 `BumpListAlloc<SegregatedFit>`（P8K 首页 11 400 B）+ `Tcs_` 单层 std `Arc` 同步创建 + 7 处暂存改 `Owned`；含提交拆分、alloc_count 改前/改后实测（绑定+监听注入 40→44、建流 168→184、稳态 0）、`just all` 六批与静态门槛 |
 | `buff-boundary-20261129-0400.md` | **现行（A-2a 已实施：`TrMuxConfig<T>`；open/accept 按值收 `IntoBuffRead`）** | A-2：切片不直接实现 `TrBuff*`，改为 `IntoBuff*` + `SliceBuffRead/Write`；记录 coherence 取舍、`C::Data` 的 GAT 阻塞点与 `TrMuxConfig<T>` / 边界 trait 参数化方案 |
 | `session-writer-stall-20261114-1610.md` | **现行（已实施：`write_async` / `try_write` 观察终局，RESET 关闭发送环）** | 子流被取消 / 对端消失后写端永久阻塞的复现、根因（阻塞写者只等环生产端槽，RESET 只 drop 读端、Abort 的关环落在 mux）、修复与验收；含 T-A/T-B/T-C 与剩余 demo 回填 |

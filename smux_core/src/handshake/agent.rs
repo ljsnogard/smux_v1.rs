@@ -34,7 +34,10 @@
 use core::marker::PhantomData;
 
 use abs_async_iter::TrAsyncIterator;
-use abs_buff::{TrBuffFlush, TrBuffRead, TrBuffWrite};
+use abs_buff::{
+    TrBuffFlush, TrBuffRead, TrBuffWrite,
+    error::{ReadErrTag, TrTaggedError},
+};
 use abs_cancel::{TrCancellationToken, TrMayCancel};
 use gen_mcf2::gen_may_cancel_future;
 
@@ -42,12 +45,12 @@ use crate::{
     handshake::{
         K_ACCEPT_MAGIC, K_CONFRM_MAGIC, K_INVITE_MAGIC, K_REJECT_MAGIC,
         codec_::{
-            FrameReader, K_DEFAULT_CHECKSUM,
+            FrameReader,
             basic_to_values_, basic_values_are_valid_,
             complete_invite_, complete_values_, confirm_matches_,
-            values_to_basic_, write_frame_,
+            values_to_basic_,
         },
-        error::{HandshakeError, from_read_frame_err_, from_write_frame_err_, map_write_err_},
+        error::{HandshakeError, from_read_frame_err_},
         opts::{
             K_BASIC_KEY_COUNT,
             BasicOpts, HandshakeOpts, NegotiationEntry, NegotiationKey,
@@ -250,75 +253,25 @@ where
     }
 }
 
-/// 把条目流交给协商器并等待结论。
-///
-/// 条目流由 [`FrameReader`] 的 [`TrAsyncIterator`] 实现提供：每产出一条就交给
-/// 协商器判断，因此条目是**边收边判**的。
-///
-/// 取消由 `cancel` 统一施加（符合 AGENTS.md 纪律 4）；读侧的取消另由读状态机
-/// 内部持有的令牌克隆在每次 `read_async` 上生效。
-async fn negotiate_async<'m, D, I, K>(
-    negotiator: &'m mut D,
-    entries: I,
-    cancel: K,
-) -> bool
-where
-    D: TrNegotiator,
-    I: TrAsyncIterator<Item = D::Entry<'m>> + 'm,
-    K: TrCancellationToken + 'm,
-{
-    negotiator
-        .should_accept_async(entries)
-        .may_cancel_with(cancel)
-        .await
-}
+mod io_;
 
-/// 把**刚才写出的握手帧**真的推出去（推完才继续下一步）。
+use io_::{negotiate_async, send_reject_quietly_, write_flush_frame_async_};
+
+/// 开始逐字节读一个握手帧：构造 [`FrameReader`] 并把底层读错误映射为协议错误。
 ///
-/// # 为什么握手必须自己 flush
-///
-/// 写半边只需要 "能借段"，但"提交进环"不等于"字节已经上网"：
-///
-/// * 自驱动适配器（`try_new_local` / compio）背后有后台泵，本调用只是等它追上；
-/// * **按需适配器（`try_new`）背后没有人**——`write_async` 只在等空间的过程中顺带推
-///   上一轮的数据，因此**最后一段永远留在环里**。握手是"写完就等对端回执"的形态，
-///   一旦不 flush，`INVITE` 会永久停在环里，双方各自 park 在自己的读上（静默挂起）。
-///
-/// 本函数把这件事收进协议层：调用方因此可以自由选择 `try_new` 或 `try_new_local`，
-/// 不必为了"让握手帧出去"而被迫装配自驱动泵。
-///
-/// Flush out the handshake frame just written before awaiting the peer's reply;
-/// without this the last segment stays in the ring for caller-driven adapters.
-async fn flush_frame_async_<W, RE, K>(
-    tx: &mut W,
+/// 四个读入口（invite / listen × 首帧 / CONFIRM）共用；`WE` 由调用方的返回类型推断。
+async fn begin_reader_<'f, R, K, WE>(
+    rx: &'f mut R,
     cancel: K,
-) -> Result<(), HandshakeError<RE, W::Err>>
+) -> Result<FrameReader<'f, R, K>, HandshakeError<R::Err, WE>>
 where
-    W: TrBuffFlush<u8>,
+    R: TrBuffRead<u8> + 'f,
+    R::Err: TrTaggedError<ReadErrTag>,
     K: TrCancellationToken,
 {
-    tx.flush_async()
-        .may_cancel_with(cancel.child_token())
+    FrameReader::begin_async_(rx, cancel)
         .await
-        .map_err(map_write_err_)
-}
-
-/// 编码并写出一个握手帧（默认 CRC-16/XMODEM）。
-///
-/// 写侧逐字段推进、边写边算校验，**不预成形整帧**。
-async fn write_frame_async_<W, K, RE>(
-    tx: &mut W,
-    magic: [u8; 4],
-    values: &[Option<usize>; K_BASIC_KEY_COUNT],
-    cancel: K,
-) -> Result<(), HandshakeError<RE, W::Err>>
-where
-    W: TrBuffWrite<u8>,
-    K: TrCancellationToken,
-{
-    write_frame_(tx, magic, values, &K_DEFAULT_CHECKSUM, cancel.child_token())
-        .await
-        .map_err(from_write_frame_err_)
+        .map_err(from_read_frame_err_)
 }
 
 /// 发起方状态机实现；对外经 [`HandshakeAgent::invite_async`] 使用。
@@ -358,19 +311,15 @@ where
         seen |= bit;
         proposed[key] = Option::Some(entry.val_data);
     }
-    write_frame_async_(
+    write_flush_frame_async_::<W, R::Err, _>(
         &mut tx,
         K_INVITE_MAGIC,
         &proposed,
         cancel.child_token(),
     ).await?;
-    flush_frame_async_::<W, R::Err, _>(&mut tx, cancel.child_token()).await?;
 
     // 2. 等待 ACCEPT：先判 magic，再**边收边判**条目。
-    let mut reader = FrameReader::
-        begin_async_(&mut rx, cancel.child_token())
-        .await
-        .map_err(from_read_frame_err_)?;
+    let mut reader = begin_reader_(&mut rx, cancel.child_token()).await?;
     if reader.magic_() == K_REJECT_MAGIC {
         return Result::Err(HandshakeError::PeerRejected);
     }
@@ -391,7 +340,7 @@ where
     }
     if !accepted {
         // D4：协商中途拒绝 → 立即回 REJECT，不再读剩余条目。
-        let _ = write_frame_async_::<W, K, R::Err>(&mut tx, K_REJECT_MAGIC, &empty, cancel).await;
+        send_reject_quietly_::<W, R::Err, _>(&mut tx, &empty, cancel).await;
         return Result::Err(HandshakeError::Rejected);
     }
     // 协商器可能在条目区读完前就接受；剩余条目仍要读完，CRC 才有一票否决的机会。
@@ -402,19 +351,21 @@ where
     // 3. ACCEPT 必须补全全部 5 项。
     let Option::Some(accepted_values) = complete_values_(reader.basics_()) else {
         // 该分支随即返回，`cancel` 之后不再使用，因此直接按值移交即可。
-        let _ = write_frame_async_::<W, K, R::Err>(&mut tx, K_REJECT_MAGIC, &empty, cancel).await;
+        send_reject_quietly_::<W, R::Err, _>(&mut tx, &empty, cancel).await;
         return Result::Err(HandshakeError::Inconsistent);
     };
     let result = values_to_basic_(&accepted_values);
 
     // 4. 回显同一组数值作为 CONFIRM；下面还要读 CONFRM，故只交出子令牌。
-    write_frame_async_(&mut tx, K_CONFRM_MAGIC, &accepted_values, cancel.child_token()).await?;
-    flush_frame_async_::<W, R::Err, _>(&mut tx, cancel.child_token()).await?;
+    write_flush_frame_async_::<W, R::Err, _>(
+        &mut tx,
+        K_CONFRM_MAGIC,
+        &accepted_values,
+        cancel.child_token(),
+    ).await?;
 
     // 5. 等待等待方的空 CONFRM。
-    let mut done = FrameReader::begin_async_(&mut rx, cancel.child_token())
-        .await
-        .map_err(from_read_frame_err_)?;
+    let mut done = begin_reader_(&mut rx, cancel.child_token()).await?;
     if done.magic_() != K_CONFRM_MAGIC {
         return Result::Err(HandshakeError::InvalidMagic);
     }
@@ -459,10 +410,7 @@ where
     }
 
     // 1. 等待 INVITE，并**边收边判**。
-    let mut reader = FrameReader
-        ::begin_async_(&mut rx, cancel.child_token())
-        .await
-        .map_err(from_read_frame_err_)?;
+    let mut reader = begin_reader_(&mut rx, cancel.child_token()).await?;
     if reader.magic_() != K_INVITE_MAGIC {
         return Result::Err(HandshakeError::InvalidMagic);
     }
@@ -473,7 +421,7 @@ where
     }
     if !accepted {
         // D4：协商中途拒绝 → 立即回 REJECT，不再读剩余条目。
-        let _ = write_frame_async_::<W, K, R::Err>(&mut tx, K_REJECT_MAGIC, &empty, cancel).await;
+        send_reject_quietly_::<W, R::Err, _>(&mut tx, &empty, cancel).await;
         return Result::Err(HandshakeError::Rejected);
     }
     if !reader.is_finished_() {
@@ -485,26 +433,27 @@ where
     let result = values_to_basic_(&values);
 
     // 3. 发送 ACCEPT；后面还要继续读 CONFIRM，故只交出子令牌。
-    write_frame_async_(&mut tx, K_ACCEPT_MAGIC, &values, cancel.child_token()).await?;
-    flush_frame_async_::<W, R::Err, _>(&mut tx, cancel.child_token()).await?;
+    write_flush_frame_async_::<W, R::Err, _>(
+        &mut tx,
+        K_ACCEPT_MAGIC,
+        &values,
+        cancel.child_token(),
+    ).await?;
 
     // 4. 等待并校验 CONFIRM（协议层逐值比较，不再走协商器）。
-    let mut confirm = FrameReader::begin_async_(&mut rx, cancel.child_token())
-        .await
-        .map_err(from_read_frame_err_)?;
+    let mut confirm = begin_reader_(&mut rx, cancel.child_token()).await?;
     if confirm.magic_() != K_CONFRM_MAGIC {
-        let _ = write_frame_async_::<W, K, R::Err>(&mut tx, K_REJECT_MAGIC, &empty, cancel).await;
+        send_reject_quietly_::<W, R::Err, _>(&mut tx, &empty, cancel).await;
         return Result::Err(HandshakeError::InvalidMagic);
     }
     confirm.drain_async_().await.map_err(from_read_frame_err_)?;
     if !confirm_matches_(confirm.basics_(), &values) {
-        let _ = write_frame_async_::<W, K, R::Err>(&mut tx, K_REJECT_MAGIC, &empty, cancel).await;
+        send_reject_quietly_::<W, R::Err, _>(&mut tx, &empty, cancel).await;
         return Result::Err(HandshakeError::Inconsistent);
     }
 
     // 5. 发送空 CONFRM。
-    write_frame_async_(&mut tx, K_CONFRM_MAGIC, &empty, cancel.child_token()).await?;
-    flush_frame_async_::<W, R::Err, _>(&mut tx, cancel).await?;
+    write_flush_frame_async_::<W, R::Err, _>(&mut tx, K_CONFRM_MAGIC, &empty, cancel).await?;
     Result::Ok(HandshakeDelivery {
         opts: HandshakeOpts { basic_opts: result },
         tx,
@@ -518,6 +467,7 @@ mod tests_ {
     use crate::x_deps::abs_buff::{SliceBuffRead, SliceBuffWrite, buffer::TrProducerState};
 
     use crate::connection::ring_::test_support_::make_test_channel_;
+    use crate::handshake::codec_::{K_DEFAULT_CHECKSUM, write_frame_};
 
     use super::*;
 

@@ -102,3 +102,9 @@ buffex = { path = "../../buffex.rs/buffex" }
 buffex_tokio_adapt = { path = "../../buffex.rs/buffex_tokio_adapt" }
 buffex_smol_adapt = { path = "../../buffex.rs/buffex_smol_adapt" }
 buffex_compio_adapt = { path = "../../buffex.rs/buffex_compio_adapt" }
+
+# ⚠️ 开发期临时补丁（与主 workspace 一致；`bumplist_alloc` 推送到 gitee 镜像后删除）
+# `smux_core` 用的是同级检出里的新 API（`BumpListAlloc::with_policy` / `BigPage`），
+# 而 GitHub 远端尚未包含它；独立 workspace 也必须重定向，否则 bench 编不过。
+[patch."https://github.com/ljsnogard/bumplist_alloc.rs.git"]
+bumplist_alloc = { path = "../../bumplist_alloc.rs" }

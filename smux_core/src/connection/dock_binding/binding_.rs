@@ -352,3 +352,33 @@ where
         msg_,
     ))
 }
+
+#[cfg(test)]
+mod tests_ {
+    use super::{BindingError, map_reserve_err_};
+    use crate::connection::ReserveErr_;
+
+    /// 测试注册表预留失败到 `BindingError` 的映射覆盖全部 7 个变体。
+    /// - 手段：对每个 `ReserveErr_` 变体调用 `map_reserve_err_`。
+    /// - 判断：`Closing → Closed`、其余同名映射，且与期望值相等。
+    ///
+    /// Test that every `ReserveErr_` variant maps to the expected `BindingError`.
+    /// - Means: call `map_reserve_err_` for each variant.
+    /// - Criteria: `Closing` maps to `Closed`; the rest map to the same-named
+    ///   variant, compared with `PartialEq`.
+    #[test]
+    fn reserve_errors_map_to_binding_errors() {
+        let cases = [
+            (ReserveErr_::DockInUse, BindingError::DockInUse),
+            (ReserveErr_::Duplicate, BindingError::Duplicate),
+            (ReserveErr_::WaitClose, BindingError::WaitClose),
+            (ReserveErr_::DockChanLimit, BindingError::DockChanLimit),
+            (ReserveErr_::ChanLimit, BindingError::ChanLimit),
+            (ReserveErr_::Closing, BindingError::Closed),
+            (ReserveErr_::Cancelled, BindingError::Cancelled),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(map_reserve_err_(input), expected, "映射不一致：{input:?}");
+        }
+    }
+}

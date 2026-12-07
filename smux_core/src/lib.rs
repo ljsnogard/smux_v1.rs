@@ -46,6 +46,11 @@ pub use multi_art_test_ as _;
 #[allow(unused_imports)]
 pub use single_runtime_test_ as _;
 
+/// 协议公共类型（`Dock` / `FrameKind`）：`connection` 与 `metrics` 的公共底座。
+///
+/// 私有模块；对外路径由 `connection` 的 `pub use` 保持。
+mod protocol_;
+
 pub mod connection;
 pub mod flow_ctrl;
 pub mod handshake;
