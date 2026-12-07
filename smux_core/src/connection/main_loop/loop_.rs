@@ -682,6 +682,39 @@ async fn handle_take_inbound_<C, K>(
     }
 }
 
+/// 从 outgoing message ring 读一条载荷到 `msg_buf`；空消息补合法的 `0x0000`。
+///
+/// `Accept`（开场消息 / welcome）与 `Reject`（理由）共用同一段读法与错误映射：
+/// 0 字节载荷会让对端 `read_message_async` 永远等不到终止块，因此空消息必须
+/// 编码成 `0x0000`。
+async fn read_outgoing_message_<'a, C, K>(
+    shared: &MuxShared_<C>,
+    local_dock: Dock,
+    remote_dock: Dock,
+    msg_buf: &'a mut [u8],
+    cancel: &K,
+) -> Result<&'a [u8], MuxError>
+where
+    C: TrConnCfg,
+    K: TrCancellationToken,
+{
+    let len = match shared
+        .reg_()
+        .read_msg_outgoing_into_(local_dock, remote_dock, msg_buf, cancel.child_token())
+        .await
+    {
+        Result::Ok(Option::Some(len)) => len,
+        Result::Ok(Option::None) => 0usize,
+        Result::Err(ReadOutgoingErr_::TooLarge) => return Result::Err(MuxError::FrameTooLarge),
+        Result::Err(ReadOutgoingErr_::Cancelled) => return Result::Err(MuxError::Cancelled),
+    };
+    Result::Ok(if len == 0usize {
+        &K_EMPTY_FRAMED_MESSAGE
+    } else {
+        &msg_buf[..len]
+    })
+}
+
 /// 处理 `Accept` 请求：读 message、组并写出 `OPEN` / `ACCEPT`。
 #[allow(clippy::too_many_arguments, reason = "请求字段逐个传入，拆包只会搬移参数")]
 async fn handle_accept_<C, K>(
@@ -699,28 +732,14 @@ async fn handle_accept_<C, K>(
     C: TrConnCfg,
     K: TrCancellationToken,
 {
-    let msg_len = match shared
-        .reg_()
-        .read_msg_outgoing_into_(local_dock, remote_dock, msg_buf, cancel.child_token())
+    let message = match read_outgoing_message_::<C, K>(shared, local_dock, remote_dock, msg_buf, cancel)
         .await
     {
-        Result::Ok(Option::Some(len)) => len,
-        Result::Ok(Option::None) => 0usize,
-        Result::Err(ReadOutgoingErr_::TooLarge) => {
-            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::FrameTooLarge)));
+        Result::Ok(message) => message,
+        Result::Err(err) => {
+            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(err)));
             return;
         }
-        Result::Err(ReadOutgoingErr_::Cancelled) => {
-            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::Cancelled)));
-            return;
-        }
-    };
-    // 没有消息时补 `0x0000`（空 message 的合法编码）；0 字节载荷会让对端
-    // `read_message_async` 永远等不到终止块。
-    let message: &[u8] = if msg_len == 0usize {
-        &K_EMPTY_FRAMED_MESSAGE
-    } else {
-        &msg_buf[..msg_len]
     };
     let result = match role_ {
         EstablishRole_::Initiator => {
@@ -823,26 +842,14 @@ async fn handle_reject_<C, K>(
     C: TrConnCfg,
     K: TrCancellationToken,
 {
-    let reason_len = match shared
-        .reg_()
-        .read_msg_outgoing_into_(local_dock, remote_dock, msg_buf, cancel.child_token())
+    let reason = match read_outgoing_message_::<C, K>(shared, local_dock, remote_dock, msg_buf, cancel)
         .await
     {
-        Result::Ok(Option::Some(len)) => len,
-        Result::Ok(Option::None) => 0usize,
-        Result::Err(ReadOutgoingErr_::TooLarge) => {
-            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::FrameTooLarge)));
+        Result::Ok(reason) => reason,
+        Result::Err(err) => {
+            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(err)));
             return;
         }
-        Result::Err(ReadOutgoingErr_::Cancelled) => {
-            let _ = reply.set_(Result::Err(MainLoopErr_::Mux(MuxError::Cancelled)));
-            return;
-        }
-    };
-    let reason: &[u8] = if reason_len == 0usize {
-        &K_EMPTY_FRAMED_MESSAGE
-    } else {
-        &msg_buf[..reason_len]
     };
     let result = match role_ {
         EstablishRole_::Responder => {
