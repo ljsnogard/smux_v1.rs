@@ -14,19 +14,8 @@ resolver = "3"
 authors = ["lino <lino_snsalias@outlook.com>"]
 license = "AGPL-3.0-or-later"
 
-# ⚠️ 开发期临时补丁（**abs_buff 切片设备改动推送后删除**）
-# 所有 `buffex*` 依赖已统一指向 gitee 的 `refactor/abs_buff` 分支；但本地新增的
-# 切片缓冲包装（`SliceBuffRead`/`SliceBuffWrite`，commit `800cee1`）尚未推送到 gitee，
-# 因此开发期先把它们 patch 到同级 `../buffex.rs` 检出。
-[patch."https://gitee.com/lino_snsalias/buffex.rs.git"]
-abs_buff = { path = "../buffex.rs/abs_buff" }
-buffex = { path = "../buffex.rs/buffex" }
-buffex_tokio_adapt = { path = "../buffex.rs/buffex_tokio_adapt" }
-buffex_smol_adapt = { path = "../buffex.rs/buffex_smol_adapt" }
-buffex_compio_adapt = { path = "../buffex.rs/buffex_compio_adapt" }
-
 # ⚠️ 开发期临时补丁（**bumplist_alloc 推送到 gitee 镜像后删除**）
-# `bumplist_alloc` 目前只有 GitHub 远端，本机到 GitHub 的 git 拉取不稳定；沿用
-# `buffex` 的开发期做法，把依赖重定向到同级 `../bumplist_alloc.rs` 检出。
+# `bumplist_alloc` 目前只有 GitHub 远端，本机到 GitHub 的 git 拉取不稳定；沿用开发期
+# 把上游依赖重定向到同级检出的做法，把 `bumplist_alloc` 指向 `../bumplist_alloc.rs`。
 [patch."https://github.com/ljsnogard/bumplist_alloc.rs.git"]
 bumplist_alloc = { path = "../bumplist_alloc.rs" }

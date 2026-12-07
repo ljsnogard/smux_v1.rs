@@ -12,7 +12,7 @@ use buffex::{
             Demand,
             TrBuffRead,
             TrBuffWrite,
-            buffer::{TrSegmMut, TrSegmRef},
+            buffer::{TrSegmRef},
             io::{TrInput, TrOutput},
         },
     },
@@ -72,32 +72,10 @@ where
         let bytes: &[u8] =
             unsafe { core::slice::from_raw_parts(chunk.as_ptr() as *const u8, n) };
 
-        // 2. 把 `bytes` 全部搬进环（环可能空间不足，故分段写入）。
-        let mut off = 0usize;
-        while off < bytes.len() {
-            let demand = Demand::at_least(1);
-            let mut outcome = ring_tx.write_async(&demand).await;
-            let put;
-            {
-                let segm = outcome.as_mut().pick_left();
-                match segm {
-                    Some(segm) => {
-                        put = match segm.first_segm_mut() {
-                            Some(mut child) => {
-                                child.clone_items_from_buff(&bytes[off..])
-                            }
-                            // 空段：按写入 0 处理，下面 panic。
-                            None => 0usize,
-                        };
-                    }
-                    None => panic!("入向泵：环写端不可用"),
-                }
-            }
-            if put == 0usize {
-                panic!("入向泵：环写段为空");
-            }
-            off += put;
-            // `outcome` 在此 drop：提交写入 → advance_write → 唤醒 smux 读侧。
+        // 2. 把 `bytes` 全部搬进环：`write_all_async` 负责「借段 → 写前缀 →
+        //    段 drop 提交」的循环，环容量再小也能写完。
+        if let Result::Err(err) = ring_tx.write_all_async(bytes).await {
+            panic!("入向泵：环写失败：{err}");
         }
     }
 }

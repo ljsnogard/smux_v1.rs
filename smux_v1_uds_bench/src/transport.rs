@@ -24,8 +24,8 @@
 use core::mem::MaybeUninit;
 
 use smux_core::x_deps::abs_buff::{
-    Demand, TrBuffRead, TrBuffWrite,
-    buffer::{TrSegmMut, TrSegmRef, TrSegmView},
+    Demand, IncompleteError, TrBuffRead, TrBuffWrite,
+    buffer::TrSegmView,
     error::{ReadErrTag, TrTaggedError},
 };
 use smux_core::x_deps::{
@@ -65,6 +65,10 @@ impl TrPrepareRing<Buff, u8> for RingPrepare {
 
 /// 把 `bytes` 全量写进一条发送半边。
 ///
+/// 「借段 → 写前缀 → 段 drop 提交」的循环由 `abs_buff` 的
+/// [`TrBuffWrite::write_all_async`] 负责：它按剩余量索取（`no_more_than`），
+/// 因此与环容量无关。
+///
 /// # Errors
 ///
 /// 发送方向被关闭或出错时返回该错误；已经写出去的部分**不会回滚**。
@@ -73,100 +77,39 @@ where
     W: TrBuffWrite<u8>,
     W::Err: std::error::Error + 'static,
 {
-    let mut offset = 0usize;
-    while offset < bytes.len() {
-        let rest = bytes.len() - offset;
-        // 下限只用 1：环容量再小也满足（与 `smux_v1` 的 `wire_io_` 同款说明）。
-        let demand = Demand::at_least(1usize);
-        let mut outcome = tx.write_async(&demand).await;
-        let put;
-        {
-            match outcome.as_mut().pick_left() {
-                Option::Some(segm) => {
-                    put = match segm.first_segm_mut() {
-                        Option::Some(mut child) => {
-                            child.clone_items_from_buff(&bytes[offset..])
-                        }
-                        // 空段：按写入 0 处理，下面报 `WriteZero`。
-                        Option::None => 0usize,
-                    };
-                }
-                Option::None => {
-                    let err = outcome
-                        .pick_right()
-                        .expect("IO 结果必须要么是段、要么是错误");
-                    return Err(Box::new(err));
-                }
-            }
-        }
-        if put == 0usize {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::WriteZero,
-                format!("发送方向已关闭，仍有 {rest} 字节没写完（共 {}）", bytes.len()),
-            )
-            .into());
-        }
-        offset += put;
+    match tx.write_all_async(bytes).await {
+        Result::Ok(_) => Ok(()),
+        Result::Err(IncompleteError::Io { err, .. }) => Err(Box::new(err)),
+        Result::Err(IncompleteError::Unsatisfied { done, expected }) => Err(std::io::Error::new(
+            std::io::ErrorKind::WriteZero,
+            format!("发送方向已关闭，只写出 {done} / {expected} 字节"),
+        )
+        .into()),
     }
-    Ok(())
 }
 
 /// 从一条接收半边读满 `out`。
 ///
+/// 「借段 → 搬前缀 → 段 drop 提交」的循环由 `abs_buff` 的
+/// [`TrBuffRead::read_all_async`] 负责。
+///
 /// # Errors
 ///
-/// 读侧报错（含对端提前 `FIN` 导致的 `Closing`）或段为空却仍要不到数据时返回错误。
+/// 读侧报错（含对端提前 `FIN` 导致的 `Closing`）或未读满就结束返回错误。
 pub async fn read_exact<R>(rx: &mut R, out: &mut [u8]) -> Result<(), Box<dyn std::error::Error>>
 where
     R: TrBuffRead<u8>,
     R::Err: std::error::Error + 'static,
 {
-    let mut offset = 0usize;
-    while offset < out.len() {
-        let rest = out.len() - offset;
-        let demand = Demand::exactly(rest);
-        let mut outcome = rx.read_async(&demand).await;
-        let got;
-        {
-            match outcome.as_mut().pick_left() {
-                Option::Some(segm) => {
-                    // 空段：没有可搬运的数据，按 0 字节处理（下面报提前结束）。
-                    got = match segm.first_segm_ref() {
-                        Option::Some(mut child) => {
-                            let limit = core::cmp::min(rest, child.least_count());
-                            let dst = &mut out[offset..offset + limit];
-                            // SAFETY: `MaybeUninit<u8>` 与 `u8` 布局相同、对齐相同（都是 1），
-                            // 且 `dst` 是本函数独占的可写切片；`move_items_to_buff` 只会写入
-                            // 其中已初始化的前缀（返回值给出长度）。
-                            let uninit = unsafe {
-                                core::slice::from_raw_parts_mut(
-                                    dst.as_mut_ptr() as *mut MaybeUninit<u8>,
-                                    dst.len(),
-                                )
-                            };
-                            unsafe { child.move_items_to_buff(uninit) }
-                        }
-                        Option::None => 0usize,
-                    };
-                }
-                Option::None => {
-                    let err = outcome
-                        .pick_right()
-                        .expect("IO 结果必须要么是段、要么是错误");
-                    return Err(Box::new(err));
-                }
-            }
-        }
-        if got == 0usize {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                format!("收齐之前结束：已收 {offset} / {} 字节", out.len()),
-            )
-            .into());
-        }
-        offset += got;
+    match rx.read_all_async(out).await {
+        Result::Ok(_) => Ok(()),
+        Result::Err(IncompleteError::Io { err, .. }) => Err(Box::new(err)),
+        Result::Err(IncompleteError::Unsatisfied { done, expected }) => Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            format!("收齐之前结束：已收 {done} / {expected} 字节"),
+        )
+        .into()),
     }
-    Ok(())
 }
 
 /// 收一条完整帧并**核对**头部声明的长度与校验和。

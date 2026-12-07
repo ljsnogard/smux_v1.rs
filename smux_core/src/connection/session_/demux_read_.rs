@@ -3,8 +3,7 @@
 use core::{future::poll_fn, ops::Bound, task::Poll};
 
 use abs_buff::{
-    Demand, TrBuffRead, TrBuffWrite,
-    buffer::TrSegmMut,
+    Demand, IncompleteError, TrBuffRead, TrBuffWrite,
     error::{ReadErrTag, TrTaggedError},
 };
 use abs_cancel::{TrCancellationToken, TrMayCancel};
@@ -228,41 +227,24 @@ where
 }
 
 /// 把 `bytes` 全部写进接收环（环满时 park，等应用消费）。
+///
+/// 「借段 → 写前缀 → 段 drop 提交」的循环由 `abs_buff` 的
+/// [`TrBuffWrite::write_all_async`] 负责；本函数只把结果原样交给调用方，
+/// 由调用方按 `WriteErrTag` 决定「静默丢弃」还是「终止连接」。
 pub(super) async fn write_into_ring_<W, K>(
     writer: &mut W,
-    mut bytes: &[u8],
+    bytes: &[u8],
     cancel: K,
-) -> Result<(), W::Err>
+) -> Result<(), IncompleteError<W::Err>>
 where
     W: TrBuffWrite<u8>,
     K: TrCancellationToken,
 {
-    while !bytes.is_empty() {
-        let demand = Demand::at_least(1usize);
-        let mut outcome = writer
-            .write_async(&demand)
-            .may_cancel_with(cancel.child_token())
-            .await;
-        let put = match outcome.as_mut().pick_left() {
-            Option::Some(segm) => match segm.first_segm_mut() {
-                Option::Some(mut child) => child.clone_items_from_buff(bytes),
-                // 空段：与旧的空子段一致，按写入 0 走下面的错误收尾。
-                Option::None => 0usize,
-            },
-            Option::None => {
-                return Result::Err(
-                    outcome
-                        .pick_right()
-                        .expect("IO 结果必须要么是段、要么是错误"),
-                );
-            }
-        };
-        if put == 0usize {
-            return Result::Err(outcome.pick_right().expect("段为空时应当已经给出错误"));
-        }
-        bytes = &bytes[put..];
-    }
-    Result::Ok(())
+    writer
+        .write_all_async(bytes)
+        .may_cancel_with(cancel.child_token())
+        .await
+        .map(|_| ())
 }
 
 //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----

@@ -3,11 +3,7 @@ use core::{
     task::{Context, Poll},
 };
 
-use abs_buff::{
-    Demand,
-    TrBuffRead, TrBuffTryRead,
-    buffer::TrConsumerState,
-};
+use abs_buff::{Demand, IncompleteError, TrBuffRead, TrBuffTryRead, buffer::TrConsumerState};
 use abs_cancel::TrCancellationToken;
 use abs_smux::chan::{TrChannelHalf, TrChannelRx};
 use anylr::SomeOf;
@@ -123,8 +119,8 @@ where
 
     /// 从接收环读满 `out`。
     ///
-    /// 与 [`ChannelTx::write_all`] 对称：段级循环的省事封装，每次只按「至少 1 字节」
-    /// 索要，因此**与子流环容量无关**——要读多大都行，环小就多借几次。
+    /// 与 [`ChannelTx::write_all`] 对称：「借段 → 搬前缀 → 段 drop 提交」的循环由
+    /// `abs_buff` 的 [`TrBuffRead::read_all_async`] 负责，因此**与子流环容量无关**。
     ///
     /// # 取消
     ///
@@ -132,50 +128,17 @@ where
     ///
     /// # Errors
     ///
-    /// 对端已半关闭（[_Closing_](ConsumerError::Closing)，即读到 EOF）或底层读失败时
-    /// 返回错误；**已经读到的部分不会回滚**，因此调用方可以按已填充的前缀处理。
+    /// 对端已半关闭（`ConsumerError::Closing`，即读到 EOF）、底层读失败，或设备
+    /// 无法继续推进时返回错误；**已经读到的部分不会回滚**，因此调用方可以按已填充
+    /// 的前缀处理。
     pub async fn read_exact(&mut self, out: &mut [u8]) -> Result<(), ConsumerError<usize>> {
-        let mut offset = 0usize;
-        while offset < out.len() {
-            let rest = out.len() - offset;
-            let demand = Demand::at_least(1usize);
-            let mut outcome = TrBuffRead::read_async(self, &demand).await;
-            let got = match outcome.as_mut().pick_left() {
-                Option::Some(segm) => {
-                    // 空段：没有可搬运的数据，按读方向已关闭处理。
-                    let Option::Some(mut child) = segm.first_segm_ref() else {
-                        return Result::Err(ConsumerError::Closing);
-                    };
-                    let limit = core::cmp::min(rest, child.least_count());
-                    let dst = &mut out[offset..offset + limit];
-                    // SAFETY: `MaybeUninit<u8>` 与 `u8` 布局相同（同尺寸、同对齐、
-                    // 无 niche），且 `dst` 是本函数独占的可写切片；
-                    // `move_items_to_buff` 只写入其中已初始化的前缀并返回写入长度，
-                    // 因此不会读到未初始化内存，也不会越界。
-                    let uninit = unsafe {
-                        core::slice::from_raw_parts_mut(
-                            dst.as_mut_ptr() as *mut core::mem::MaybeUninit<u8>,
-                            dst.len(),
-                        )
-                    };
-                    unsafe { child.move_items_to_buff(uninit) }
-                }
-                Option::None => {
-                    return Result::Err(match outcome.pick_right() {
-                        Option::Some(err) => err,
-                        // 既没有段也没有错误：环已不可用。
-                        Option::None => ConsumerError::Closing,
-                    });
-                }
-            };
-            // 借出的段至少有 1 个字节可读，因此 `got >= 1`。
-            debug_assert!(got > 0usize, "有数据的段不可能搬出 0 字节");
-            if got == 0usize {
-                return Result::Err(ConsumerError::Closing);
-            }
-            offset += got;
+        match self.read_all_async(out).await {
+            Result::Ok(_) => Result::Ok(()),
+            Result::Err(IncompleteError::Io { err, .. }) => Result::Err(err),
+            // 设备没有终止性错误却无法推进：与旧实现的「空段/零进展」一致，
+            // 按读方向已关闭处理。
+            Result::Err(IncompleteError::Unsatisfied { .. }) => Result::Err(ConsumerError::Closing),
         }
-        Result::Ok(())
     }
 
     /// 本条子流被**连接内部主动中止**的原因（若发生过）。

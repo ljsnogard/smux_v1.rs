@@ -37,9 +37,9 @@ smux_core = { path = "../smux_core", default-features = false }
 # 一份代码，`abs_buff` 的段类型随之出现「同名不同源」，编译期直接对不上。
 # 三者都是**可选**依赖：一次构建只接通一个后端，另两个不进编译单元（也因此不需要
 # 为了它们的存在而妥协 feature 组合）。
-buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
-buffex_smol_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
-buffex_tokio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true, branch = "refactor/abs_buff" }
+buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
+buffex_smol_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
+buffex_tokio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
 
 # 场景并发一律用与运行时无关的组合子（`join_all` / `join!` / `select!`）：compio 的
 # socket 半边是 `!Send`，`spawn` 不可用。
@@ -88,20 +88,6 @@ required-features = ["rt-compio"]
 name = "bench_smol"
 path = "src/bin/bench_smol.rs"
 required-features = ["rt-smol"]
-
-# ⚠️ 开发期临时补丁（**上游推送后删除本节**）
-#
-# 本 worktree 依赖的 `buffex.rs` 检出新增了写侧收尾 trait
-# （`abs_buff::TrBuffFlush` / `TrBuffTryFlush`）以及三个 `buffex_*_adapt` 里的实现，
-# 那批改动尚未推到 gitee。为了让本地能编译、跑测试，这里把 `buffex*` 依赖临时指向
-# 本机同级检出 `../buffex.rs`。上游推送后删除本节并执行：
-#   cargo update -p buffex -p buffex_tokio_adapt -p buffex_smol_adapt -p buffex_compio_adapt
-[patch."https://gitee.com/lino_snsalias/buffex.rs.git"]
-abs_buff = { path = "../../buffex.rs/abs_buff" }
-buffex = { path = "../../buffex.rs/buffex" }
-buffex_tokio_adapt = { path = "../../buffex.rs/buffex_tokio_adapt" }
-buffex_smol_adapt = { path = "../../buffex.rs/buffex_smol_adapt" }
-buffex_compio_adapt = { path = "../../buffex.rs/buffex_compio_adapt" }
 
 # ⚠️ 开发期临时补丁（与主 workspace 一致；`bumplist_alloc` 推送到 gitee 镜像后删除）
 # `smux_core` 用的是同级检出里的新 API（`BumpListAlloc::with_policy` / `BigPage`），
