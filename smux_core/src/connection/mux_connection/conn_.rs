@@ -347,8 +347,6 @@ where
         let pending_msg_cap = config.pending_msg_capacity();
         // 分配器配置按值交给各结构（它是「取分配器的配方」，不是可克隆的句柄）；
         // 每处各取一次。
-        let public_alloc: conn::ConnPublicAlloc_<C> =
-            config.alloc_cfg().public_alloc();
         // 建连这一刻就是连接的 epoch；此后协议里的时间量一律是「自它起算的毫秒」。
         let conn_clock = time::ConnClock_::new_(clock_rt.clone());
 
@@ -362,14 +360,17 @@ where
         // 公共报文子流：两条普通 ring + 四路唤醒槽。容量下界保证一个最大控制帧的
         // chunk 能完整写进空 ring（设计稿 §5.3）；建环失败等同连接建立失败。
         let public_cap = PublicChunkIo_::ring_capacity_(max_packet_size);
+        // 环**存储**是大块（一条 ring 至少 `2 + max_packet_size` 字节），走
+        // `PageAlloc`；环**控制块**是小对象、寿命等于连接，走 `ConnStaticAlloc`。
+        let page_alloc = config.alloc_cfg().page_alloc();
         let (public_tx_w_, public_tx_r_) = {
-            let owner = Owned::new_uninit_slice(public_cap, public_alloc.clone());
-            ring_::new_buffered_channel(owner)
+            let owner = Owned::new_uninit_slice(public_cap, page_alloc.clone());
+            ring_::new_buffered_channel_with(owner, conn_static_alloc.clone())
                 .expect("公共 TX ring：容量由 max_packet_size 决定，失败等同分配失败")
         };
         let (public_rx_w_, public_rx_r_) = {
-            let owner = Owned::new_uninit_slice(public_cap, public_alloc.clone());
-            ring_::new_buffered_channel(owner)
+            let owner = Owned::new_uninit_slice(public_cap, page_alloc);
+            ring_::new_buffered_channel_with(owner, conn_static_alloc.clone())
                 .expect("公共 RX ring：容量由 max_packet_size 决定，失败等同分配失败")
         };
         let public = PublicChannel_::new_(config.alloc_cfg(), conn_static_alloc.clone());

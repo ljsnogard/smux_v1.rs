@@ -523,7 +523,7 @@ where
     opts_: BasicOpts,
 
     /// `local_dock` → dock 级簿记。
-    docks_: crate::connection::dock_index_::DockBPlusTree_<C::RegistryAlloc, Dock, DockCtx_<C>>,
+    docks_: crate::connection::dock_index_::DockBPlusTree_<C::PageAlloc, Dock, DockCtx_<C>>,
 
     /// **自动分配曾发出、现已归还、且归还时确实空着**的 dock，**先进先出**，供它优先
     /// 复用。
@@ -538,7 +538,7 @@ where
     /// 不从低号段发号）、**同一个 dock 至多出现一次**（由「出队即离开池」与「只有自动
     /// 归还才入池」保证）、以及**入池时它一定空闲**。「入池之后才变脏」的极少数情形由
     /// 出队时的 [`RegistryInner_::is_free_dock_`] 复核挡下，那个候选被消费掉。
-    reusable_docks_: VecDeque<Dock, C::RegistryAlloc>,
+    reusable_docks_: VecDeque<Dock, C::PageAlloc>,
 
     /// 自动分配的**单调游标**：下一个「从未被自动分配过」的候选 dock。
     ///
@@ -550,7 +550,7 @@ where
 
     /// `(local, remote)` → 身份；**唯一事实源**。
     bindings_: crate::connection::dock_index_::DockBPlusTree_<
-        C::RegistryAlloc,
+        C::PageAlloc,
         (Dock, Dock),
         BindingSlot_<C>,
     >,
@@ -561,7 +561,7 @@ where
     /// `remote_dock`」的查询能以 O(log n + k) 枚举；只登记活跃 channel，
     /// `WaitClose` 不入索引（它是墓碑，不是活跃子流）。
     remote_index_:
-        crate::connection::dock_index_::DockBPlusTree_<C::RegistryAlloc, (Dock, Dock), ()>,
+        crate::connection::dock_index_::DockBPlusTree_<C::PageAlloc, (Dock, Dock), ()>,
 
     /// `(到期时刻, local, remote)` → 宽限态回收索引。
     ///
@@ -571,7 +571,7 @@ where
     /// 时刻是**连接内毫秒**（自连接 epoch 起算，见 [`crate::time`]），因此这套索引
     /// 与「子流最后活动」用的是同一把尺子，也不需要任何 `Instant` 类型。
     wait_close_expiry_:
-        crate::connection::dock_index_::DockBPlusTree_<C::RegistryAlloc, (u64, Dock, Dock), ()>,
+        crate::connection::dock_index_::DockBPlusTree_<C::PageAlloc, (u64, Dock, Dock), ()>,
 
     /// 整条连接上当前在册的**活跃子流**数（受 `max_channel_count` 约束）。
     total_: usize,
@@ -1125,7 +1125,7 @@ type WriteAttachTx_<C> = mpmc_chan::Sender<
     WriteAttach_<C>,
     ATTACH_INBOX_CAP,
     WriteAttachBuf_<C>,
-    MpmcChanCfg_<<C as TrConnAllocCfg>::AttachAlloc>,
+    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
 >;
 
 /// 写侧 `Attach` 通道的接收端。
@@ -1134,7 +1134,7 @@ type WriteAttachRx_<C> = mpmc_chan::Receiver<
     WriteAttach_<C>,
     ATTACH_INBOX_CAP,
     WriteAttachBuf_<C>,
-    MpmcChanCfg_<<C as TrConnAllocCfg>::AttachAlloc>,
+    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
 >;
 
 /// 写循环等一条 `Attach` 的 future。
@@ -1144,7 +1144,7 @@ pub(crate) type WriteAttachRecvAsync_<'f, C> = RecvAsync<
     'f,
     WriteAttach_<C>,
     WriteAttachBuf_<C>,
-    MpmcChanCfg_<<C as TrConnAllocCfg>::AttachAlloc>,
+    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
     ATTACH_INBOX_CAP,
 >;
 
@@ -1157,7 +1157,7 @@ type ReadAttachTx_<C> = mpmc_chan::Sender<
     ReadAttach_<C>,
     ATTACH_INBOX_CAP,
     ReadAttachBuf_<C>,
-    MpmcChanCfg_<<C as TrConnAllocCfg>::AttachAlloc>,
+    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
 >;
 
 /// 读侧 `Attach` 通道的接收端。
@@ -1166,7 +1166,7 @@ type ReadAttachRx_<C> = mpmc_chan::Receiver<
     ReadAttach_<C>,
     ATTACH_INBOX_CAP,
     ReadAttachBuf_<C>,
-    MpmcChanCfg_<<C as TrConnAllocCfg>::AttachAlloc>,
+    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
 >;
 
 /// 读循环等一条 `Attach` 的 future。
@@ -1176,7 +1176,7 @@ pub(crate) type ReadAttachRecvAsync_<'f, C> = RecvAsync<
     'f,
     ReadAttach_<C>,
     ReadAttachBuf_<C>,
-    MpmcChanCfg_<<C as TrConnAllocCfg>::AttachAlloc>,
+    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
     ATTACH_INBOX_CAP,
 >;
 
@@ -1235,7 +1235,10 @@ where
     /// 数据面本地表分配器的**锁外克隆**：读 / 写循环启动时取一次，用来建各自的
     /// 本地表。分配器是并发安全的纯句柄，克隆不需要任何互斥（见
     /// [`ChannelRegistry_::local_table_alloc_`] 的文档）。
-    table_alloc_: C::LocalTableAlloc,
+    ///
+    /// issue #4 起本地表与注册表索引树一样走 `PageAlloc`：树自身的 2 KiB chunk 由
+    /// 容器内部管理，不外套 `BumpListAlloc`。
+    table_alloc_: C::PageAlloc,
 
     /// 连接级静态对象槽位（issue #4）：注册表根、取消令牌、`MuxCore`、
     /// `Shared<ControlStateInner_>` / `Shared<PublicChannelInner_>`、公共 ring 控制块
@@ -1306,7 +1309,7 @@ where
     /// `+1`，没有任何需要互斥的共享可变状态。旧实现把它放在注册表的协作式读写锁
     /// 里、克隆前先取读锁，是把并发安全的分配器当成了普通字段——本方法因此不再
     /// `await`、不再返回 `Result`，调用方也不会在循环启动时等锁。
-    pub(crate) fn local_table_alloc_(&self) -> C::LocalTableAlloc {
+    pub(crate) fn local_table_alloc_(&self) -> C::PageAlloc {
         self.table_alloc_.clone()
     }
 
@@ -1548,14 +1551,17 @@ where
                 cfg.loop_local_page_size(),
             )
             .expect("循环本地槽位第一页应当可分配"),
-            <C::LoopLocalAlloc as TrSlotAlloc>::create_(page_alloc, cfg.loop_local_page_size())
-                .expect("循环本地槽位第一页应当可分配"),
+            <C::LoopLocalAlloc as TrSlotAlloc>::create_(
+                page_alloc.clone(),
+                cfg.loop_local_page_size(),
+            )
+            .expect("循环本地槽位第一页应当可分配"),
         ];
         // 仍按旧用途取分配器（尚未迁移的分配点用）。
         let alloc = cfg.registry_alloc();
         let owner_alloc = cfg.chan_owner_alloc();
-        let table_alloc = cfg.local_table_alloc();
-        let attach_alloc = cfg.attach_alloc();
+        let table_alloc = cfg.page_alloc();
+        let attach_alloc = cfg.mpmc_alloc();
         // 连接级 bump arena：页来源取注入的结构分配器，因此完成源仍落在调用方
         // 选定的分配器上。`new_arena_` 失败等同第一页分配失败（OOM），与注册表
         // 其它 `expect` 的语义一致。
@@ -1570,22 +1576,22 @@ where
             CancelToken_::new_(conn_static_alloc.clone()),
             CancelToken_::new_(conn_static_alloc.clone()),
         ];
-        let docks_ = crate::connection::dock_index_::DockBPlusTree_::new_in(alloc.clone())
+        let docks_ = crate::connection::dock_index_::DockBPlusTree_::new_in(page_alloc.clone())
             .expect("2 KiB B+ 树足以容纳 dock 条目");
-        let bindings_ = crate::connection::dock_index_::DockBPlusTree_::new_in(alloc.clone())
+        let bindings_ = crate::connection::dock_index_::DockBPlusTree_::new_in(page_alloc.clone())
             .expect("2 KiB B+ 树足以容纳身份表项");
-        let remote_index_ = crate::connection::dock_index_::DockBPlusTree_::new_in(alloc.clone())
+        let remote_index_ = crate::connection::dock_index_::DockBPlusTree_::new_in(page_alloc.clone())
             .expect("2 KiB B+ 树足以容纳反向索引表项");
         let wait_close_expiry_ =
-            crate::connection::dock_index_::DockBPlusTree_::new_in(alloc.clone())
+            crate::connection::dock_index_::DockBPlusTree_::new_in(page_alloc.clone())
                 .expect("2 KiB B+ 树足以容纳到期索引表项");
         let (mux_inbox_tx_, mux_inbox_rx_) =
-            MpmcChan::<WriteAttach_<C>, ATTACH_INBOX_CAP, _, MpmcChanCfg_<C::AttachAlloc>>::new_in(
+            MpmcChan::<WriteAttach_<C>, ATTACH_INBOX_CAP, _, MpmcChanCfg_<C::MpmcAlloc>>::new_in(
                 WriteAttachBuf_::<C>::new(),
                 attach_alloc.clone(),
             );
         let (demux_inbox_tx_, demux_inbox_rx_) =
-            MpmcChan::<ReadAttach_<C>, ATTACH_INBOX_CAP, _, MpmcChanCfg_<C::AttachAlloc>>::new_in(
+            MpmcChan::<ReadAttach_<C>, ATTACH_INBOX_CAP, _, MpmcChanCfg_<C::MpmcAlloc>>::new_in(
                 ReadAttachBuf_::<C>::new(),
                 attach_alloc,
             );
@@ -1606,7 +1612,7 @@ where
                         RegistryInner_ {
                             opts_: opts,
                             docks_,
-                            reusable_docks_: VecDeque::new_in(alloc.clone()),
+                            reusable_docks_: VecDeque::new_in(page_alloc.clone()),
                             next_fresh_dock_: Dock::new(K_FIRST_AUTO_DOCK),
                             bindings_,
                             remote_index_,
@@ -1635,6 +1641,11 @@ where
     /// `ControlState_` / `PublicChannel_`）。
     pub(crate) fn conn_static_alloc_(&self) -> C::ConnStaticAlloc {
         self.conn_static_alloc_.clone()
+    }
+
+    /// 取身份节点槽位的一个句柄（子流 / telegraph 环控制块也用它）。
+    pub(crate) fn identity_node_alloc_(&self) -> C::IdentityNodeAlloc {
+        self.identity_node_alloc_.clone()
     }
 
     /// 提示**计时循环**「期限表可能变了」，请醒来重算。

@@ -61,7 +61,7 @@ use crate::{
         BindingError, Dock, DockBinding, MainLoopReply_, MainLoopRequest_, MuxConnection, MuxError,
         TcsAbandonGuard_, Tcs_, TrConnCfg,
         owner_::TelegraphOwner_,
-        ring_::{BufferedRx, BufferedTx, RingBuildErr, new_buffered_channel},
+        ring_::{BufferedRx, BufferedTx, RingBuildErr, new_buffered_channel_with},
         session_::race_cancel_,
     },
     x_deps::{abs_cancel, abs_mm, gen_mcf2},
@@ -146,7 +146,10 @@ where
     {
         // **先同步建环**：`P` 与 `B` 因此都不进 future 的类型（与 channel 的
         // `accept_async` 同一形状）。建环失败在这里就定局，step 只处理结果。
-        let rings = crate::connection::telegraph::build_telegraph_rings_(prepare.prepare());
+        // 环控制块的寿命等于端点身份，走身份节点槽位。
+        let block_alloc = self.conn_().core_().reg_().identity_node_alloc_();
+        let rings =
+            crate::connection::telegraph::build_telegraph_rings_(prepare.prepare(), block_alloc);
         MuxOpenTelegraphAsync::new(self, rings)
     }
 }
@@ -271,18 +274,23 @@ pub(crate) type TelegraphRings_ = ((BufferedTx, BufferedRx), (BufferedTx, Buffer
 ///
 /// 容量不在 `buffex::ring` 允许区间内、或块分配失败 → [`TelegraphError::RingRejected`]
 /// （对调用方而言都是「这块内存不合用」）。
-pub(crate) fn build_telegraph_rings_<B>(
+pub(crate) fn build_telegraph_rings_<B, A>(
     buffs: RingBuffAlloc<B, u8>,
+    block_alloc: A,
 ) -> Result<TelegraphRings_, TelegraphError>
 where
     B: 'static
         + TrUnique<Item = [MaybeUninit<u8>]>
         + TrAllocBy<Alloc: AllocatorClone>
         + Send + Sync,
+    A: AllocatorClone,
 {
     let (tx_buff, rx_buff) = buffs.destruct();
-    let tx_pair = new_buffered_channel(tx_buff).map_err(map_ring_err_)?;
-    let rx_pair = new_buffered_channel(rx_buff).map_err(map_ring_err_)?;
+    // 环存储（调用方交出的 `B`）与环控制块（`A`）可以来自不同分配器：前者是
+    // 大块、后者按端点寿命进身份节点槽位。
+    let tx_pair =
+        new_buffered_channel_with(tx_buff, block_alloc.clone()).map_err(map_ring_err_)?;
+    let rx_pair = new_buffered_channel_with(rx_buff, block_alloc).map_err(map_ring_err_)?;
     Result::Ok((tx_pair, rx_pair))
 }
 

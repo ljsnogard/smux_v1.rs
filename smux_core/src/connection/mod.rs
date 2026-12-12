@@ -153,7 +153,7 @@ pub use frame_::{FieldId, FrameHeader, flags};
 pub use mux_connection::{BindError, MuxConnection};
 pub use ring_::{
     BufferedChannel, BufferedRx, BufferedTx, MuxChanBuff_, MuxChanBuffOwnedBy, RingBuildErr,
-    new_buffered_channel,
+    new_buffered_channel, new_buffered_channel_with,
 };
 pub use telegraph::{DemandErr, Receiver, RecvDatagram, Sender, Telegraph, TelegraphError};
 
