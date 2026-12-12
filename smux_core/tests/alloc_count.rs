@@ -156,6 +156,12 @@ static INJ_SMALL_SIZES: [AtomicUsize; 257] = [const { AtomicUsize::new(0) }; 257
 /// 注入分配 size 直方图的大值区：按 `floor(log2(size))` 分桶（不分配）。
 static INJ_LARGE_SIZE_BUCKETS: [AtomicUsize; 64] = [const { AtomicUsize::new(0) }; 64];
 
+/// 注入分配器上**当前在途**的字节数（分配加、释放减）。
+static INJ_LIVE_BYTES: AtomicUsize = AtomicUsize::new(0usize);
+
+/// 注入分配器上**历史峰值**的在途字节数。
+static INJ_PEAK_BYTES: AtomicUsize = AtomicUsize::new(usize::MIN);
+
 /// 计数用的**注入**分配器：每次分配累加，内存直接向 [`System`] 要。
 ///
 /// # 为什么是 `System` 而不是 `Global`
@@ -171,13 +177,19 @@ struct CountingAlloc;
 
 unsafe impl Allocator for CountingAlloc {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        let slot = System.allocate(layout)?;
         INJ_ALLOCS.fetch_add(1usize, Ordering::Relaxed);
         INJ_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
         record_size_(layout.size());
-        System.allocate(layout)
+        // 在途字节只统计**真正成功**的分配：否则一次失败的页请求会把峰值抬高，
+        // 让「峰值是否暴升」的判据失真。
+        let live = INJ_LIVE_BYTES.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+        INJ_PEAK_BYTES.fetch_max(live, Ordering::Relaxed);
+        Result::Ok(slot)
     }
 
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        INJ_LIVE_BYTES.fetch_sub(layout.size(), Ordering::Relaxed);
         // SAFETY: `ptr` 由本分配器按同一 `layout` 向 `System` 分配（调用方保证）。
         unsafe { System.deallocate(ptr, layout) }
     }
@@ -368,11 +380,30 @@ fn disarm_() {
     G_ARMED.store(false, Ordering::Relaxed);
 }
 
+/// 当前注入分配的在途字节数。
+fn live_bytes_() -> usize {
+    INJ_LIVE_BYTES.load(Ordering::Relaxed)
+}
+
+/// 注入分配的历史峰值在途字节数。
+fn peak_bytes_() -> usize {
+    INJ_PEAK_BYTES.load(Ordering::Relaxed)
+}
+
 /// 打印一个阶段的用量（必须在 [`disarm_`] 之后调用，避免把打印自身的分配算进去）。
+///
+/// 末尾的 `live / peak` 是**注入分配器的在途字节**：`peak` 是整条用例的历史峰值，
+/// 页数近似 = `peak / 页大小`。峰值是跨阶段单调不减的，因此逐行读它即可看出
+/// 峰值出现在哪个阶段。
 fn report_(phase: &str, global: Usage_, injected: Usage_) {
     println!(
-        "[alloc] {phase:<22} 全局 {:>6} 次 / {:>9} B    注入 {:>6} 次 / {:>9} B",
-        global.allocs_, global.bytes_, injected.allocs_, injected.bytes_
+        "[alloc] {phase:<22} 全局 {:>6} 次 / {:>9} B    注入 {:>6} 次 / {:>9} B    live {:>9} B / peak {:>9} B",
+        global.allocs_,
+        global.bytes_,
+        injected.allocs_,
+        injected.bytes_,
+        live_bytes_(),
+        peak_bytes_()
     );
 }
 
@@ -805,6 +836,13 @@ async fn alloc_count_baseline_tokio_() {
     let scope = rt.local_scope();
     let (build_global, build_injected) = scope.run_until(run_baseline_(&rt, &scope)).await;
     dump_injected_sizes_();
+    // 峰值汇总：`P2K` 页大小下，页数近似 = `peak / 2048`（首页带页索引区，偏差在
+    // 一两页内）。这里只打印，不设上限断言——判据是「相对基线的 1.2×」。
+    println!(
+        "[alloc] 注入在途峰值       {} B（P2K 页数近似 {}）",
+        peak_bytes_(),
+        peak_bytes_().div_ceil(2048usize)
+    );
 
     // 注入侧确实发生了建流该有的分配——否则「全局侧安静」可能只是因为什么都没建。
     assert!(
