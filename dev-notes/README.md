@@ -49,8 +49,10 @@
     `RequestAlloc` / `MpmcAlloc`；默认 `BigPage<SegregatedFit>`、各槽位 P2K
     （可按槽位覆盖）。`MpmcAlloc` 独立、不要求 `TrBumpListAlloc`；树 / MPMC / 锁
     自身的大块走 `PageAlloc`，依附小对象才进槽位。
-  - 上游 `CooperativeRwLock` 已支持 `new_with(core)`（abs_sync `6356f5b`）：锁外壳
-    走 `PageAlloc`、等待队列节点走 `ConnStaticAlloc`。
+  - 上游 `CooperativeRwLock` 已支持可注入分配器（abs_sync `6356f5b`）；锁核心
+    `CooperativeRwCoreArena` 与等待队列节点都走 `ConnStaticAlloc`
+    （`BumpListAlloc<BigPage<SegregatedFit>, PageAlloc>`），用 `new_owned_in`；
+    `PageAlloc` 仅作页来源。
   - `SizeProbe` 分配尺寸直方图作为长期门禁（当前基线存在 16/24/48/96/184 B 零碎值，
     改造后应只剩页、2K/4K chunk 与 `Owned` 大块尺寸）。
 - 关联：`ljsnogard/bumplist_alloc.rs#1`（`BumpListAllocRef` 的 `AllocatorClone` 实现不健全；
