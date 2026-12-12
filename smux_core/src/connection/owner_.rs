@@ -204,7 +204,7 @@ fn rx_done_of_(value: usize) -> bool {
 
 /// 建流三步的进展（标志位在状态字里；[`ChannelState_`] 另持一个**零分配**的通知槽）。
 ///
-/// 两侧状态机同形（见 `crate::connection` 模块文档 §4.2）：主动方要等对端的
+/// 两侧状态机同形（见 `channel_handle` 模块文档）：主动方要等对端的
 /// `OPEN`（拿到对端接收窗口）与 `ACCEPT` / `REJECT`；对应的两位在 [`ChannelState_`]
 /// 的状态字里，收到相应帧时置位并 [`ChannelState_::notify_establish_`]。
 ///
@@ -769,7 +769,7 @@ impl ChannelState_ {
     ///
     /// 调用方（计时循环）置上应用侧的 `APP_TX_CLOSED` 位并唤醒复用循环；那条路径与
     /// 应用自己 `drop(tx)` 完全同形——**排空发送环之后**才发 `CLOSE(FIN)`（`FIN` 绝不
-    /// 越过未上网的数据，见 `crate::connection` §7.0）。
+    /// 越过未上网的数据，见 `channel_half` 模块文档的 `FIN` / `RESET` 一节）。
     /// 本方法只置位，**不**改 `APP_TX_CLOSED`：应用手里那份 `ChannelTx` 的行为由既有
     /// 路径决定（排空完成后消费端被关闭，写入随即报「发送方向已关闭」）。
     pub(crate) fn claim_graceful_fin_(&self) -> bool {

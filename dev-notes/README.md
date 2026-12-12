@@ -37,6 +37,18 @@
     完整 no_std 目标仍受 `abs_art-facade` 默认 `rt-compio`（compio 为 std）与
     bridge「至少一个 backend」限制。方案（B：`std` feature + facade 可选；C：上游
     `rt-none`/no_std 后端）与 Q1–Q5 见 issue。
+- [#3 把对象级 Global 分配收敛到槽位化 BumpListAlloc（设计定稿，待实施）](https://github.com/ljsnogard/smux_v1.rs/issues/3)
+  —— **方案 A（单 arena）已否决；定稿 2026-12-12，待实施**。
+  - 结论：保留 `TrMuxAllocConfig` / `TrConnAllocCfg` 的槽位关联类型，约束统一为
+    `bumplist_alloc::TrBumpListAlloc + AllocatorClone + Send + Sync`；槽位为
+    `PageAlloc` / `ConnStaticAlloc` / `IdentityNodeAlloc` / `LoopLocalAlloc` /
+    `RequestAlloc` / `MpmcAlloc`；默认 `BigPage<SegregatedFit>`、各槽位 P2K
+    （可按槽位覆盖）。`MpmcAlloc` 独立、不要求 `TrBumpListAlloc`；树 / MPMC / 锁
+    自身的大块走 `PageAlloc`，依附小对象才进槽位。
+  - `SizeProbe` 分配尺寸直方图作为长期门禁（当前基线存在 16/24/48/96/184 B 零碎值，
+    改造后应只剩页、2K/4K chunk 与 `Owned` 大块尺寸）。
+  - 关联：`ljsnogard/abs_sync.rs#1`（`CooperativeRwLock::new_in` 无法拆分 Arc 与
+    等待队列分配器；解决前锁走 `PageAlloc`，不进 `ConnStaticAlloc`）。
 - 关联：`ljsnogard/bumplist_alloc.rs#1`（`BumpListAllocRef` 的 `AllocatorClone` 实现不健全；
   本方案只依赖 `BumpListAlloc` 自身的 `AllocatorClone`，该 issue 已定 A2 + D 保留）。
 

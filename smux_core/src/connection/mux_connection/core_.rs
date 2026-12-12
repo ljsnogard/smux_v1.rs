@@ -100,7 +100,8 @@ use crate::{
 /// 关闭」并唤醒计时循环：已提交的字节先被排空、发出 `CLOSE(FIN)`，等对端也宣告不再
 /// 发送之后，循环才收尾（取消令牌）——与
 /// [`MuxConnection::close_async`](super::MuxConnection::close_async) 是**同一套**流程，
-/// 区别只在没有调用方在等结果（见该方法的 `Drop` 实现与 `crate::connection` §7.2）。
+/// 区别只在没有调用方在等结果（见该方法的 `Drop` 实现与 `mux_connection::registry_` 的
+/// 关闭状态）。
 pub(crate) struct MuxCore<C>
 where
     C: TrConnCfg,

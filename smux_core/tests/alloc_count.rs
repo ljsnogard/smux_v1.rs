@@ -150,6 +150,12 @@ static INJ_ALLOCS: AtomicUsize = AtomicUsize::new(0usize);
 /// 注入分配器上的分配字节数。
 static INJ_BYTES: AtomicUsize = AtomicUsize::new(0usize);
 
+/// 注入分配 size 直方图的小值区：`0..=256` 字节精确计数（不分配）。
+static INJ_SMALL_SIZES: [AtomicUsize; 257] = [const { AtomicUsize::new(0) }; 257];
+
+/// 注入分配 size 直方图的大值区：按 `floor(log2(size))` 分桶（不分配）。
+static INJ_LARGE_SIZE_BUCKETS: [AtomicUsize; 64] = [const { AtomicUsize::new(0) }; 64];
+
 /// 计数用的**注入**分配器：每次分配累加，内存直接向 [`System`] 要。
 ///
 /// # 为什么是 `System` 而不是 `Global`
@@ -167,6 +173,7 @@ unsafe impl Allocator for CountingAlloc {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
         INJ_ALLOCS.fetch_add(1usize, Ordering::Relaxed);
         INJ_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
+        record_size_(layout.size());
         System.allocate(layout)
     }
 
@@ -177,6 +184,38 @@ unsafe impl Allocator for CountingAlloc {
 }
 
 unsafe impl AllocatorClone for CountingAlloc {}
+
+/// 记录一次注入分配的大小；小值精确计数、大值按 2 的幂分桶，全程不分配。
+fn record_size_(size: usize) {
+    if size <= 256usize {
+        INJ_SMALL_SIZES[size].fetch_add(1usize, Ordering::Relaxed);
+        return;
+    }
+    let bucket = (usize::BITS - size.leading_zeros()) as usize;
+    INJ_LARGE_SIZE_BUCKETS[bucket.min(63usize)].fetch_add(1usize, Ordering::Relaxed);
+}
+
+/// 打印注入分配的 size 直方图：用于判断「是否还有零碎的小块分配」。
+///
+/// - 小值（`<= 256 B`）逐个 size 打印，便于发现 `Shared` 控制块、`RingBlock_` 之类；
+/// - 大值按 2 的幂区间打印，`1024` / `2048` / `4096` 等页或 chunk 尺寸应各自成峰。
+fn dump_injected_sizes_() {
+    println!("[probe] 注入分配 size 直方图（小值精确 / 大值按 2 的幂）");
+    for (size, count) in INJ_SMALL_SIZES.iter().enumerate() {
+        let n = count.load(Ordering::Relaxed);
+        if n != 0usize {
+            println!("[probe]   size={size:>4} B ×{n}");
+        }
+    }
+    for (bucket, count) in INJ_LARGE_SIZE_BUCKETS.iter().enumerate() {
+        let n = count.load(Ordering::Relaxed);
+        if n != 0usize {
+            let low = 1usize << bucket.saturating_sub(1usize);
+            let high = (1usize << bucket).saturating_sub(1usize);
+            println!("[probe]   size={low:>6}..={high:<6} B ×{n}");
+        }
+    }
+}
 
 /// `CountingAlloc` 的连接分配器配置：所有用途都用注入分配器。
 ///
@@ -765,6 +804,7 @@ async fn alloc_count_baseline_tokio_() {
     common::assert_runtime_is_(&rt, abs_art_facade::RuntimeTag::Tokio);
     let scope = rt.local_scope();
     let (build_global, build_injected) = scope.run_until(run_baseline_(&rt, &scope)).await;
+    dump_injected_sizes_();
 
     // 注入侧确实发生了建流该有的分配——否则「全局侧安静」可能只是因为什么都没建。
     assert!(

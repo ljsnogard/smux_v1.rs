@@ -2,8 +2,8 @@
 //!
 //! 对应 `abs_smux` 的 `TrChannelTx` / `TrChannelRx` / `TrChannelHalf`；数据面则
 //! 直接实现 `abs_buff` 的 `TrBuffTryWrite` / `TrBuffWrite` / `TrBuffRead`，发送半边
-//! 另外实现 `TrBuffFlush`（冲 / 封口的可等待形态）。收尾的完成点与唤醒来源见
-//! `crate::connection` 模块文档 §7 与 `owner_::ChannelState_`。
+//! 另外实现 `TrBuffFlush`（冲 / 封口的可等待形态）。收尾的完成点见本模块文档的
+//! 收尾表，唤醒来源见 `owner_::ChannelState_`。
 //!
 //! # 关闭态：直接读环的两个端
 //!

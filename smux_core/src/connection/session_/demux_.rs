@@ -268,7 +268,7 @@ pub(crate) async fn demux_loop_async_<C, K>(
         let kind = header.kind();
 
         // 5. 派发。帧头里的 `LocalDock` 是发送方的本端 dock，因此**本端的
-        //    local_dock 是帧头的 `RemoteDock`**（镜像语义，见模块文档 §4.2）。
+        //    local_dock 是帧头的 `RemoteDock`**（镜像语义，见 `channel_handle` 模块文档）。
         let local = header.remote_dock();
         let remote = header.local_dock();
         let pair = (local, remote);

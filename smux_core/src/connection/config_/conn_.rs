@@ -66,7 +66,7 @@ where
 {
     /// **运行时值**：提供「现在几点」（[`TrClock`]）与「怎么等」（[`TrDelay`]）。
     ///
-    /// 它必须是 `TrTime`（= `TrClock + TrDelay`）且可 `Clone`——核心与三个循环各自
+    /// 它必须是 `TrTime`（= `TrClock + TrDelay`）且可 `Clone`——核心与四个循环各自
     /// 克隆一份，因此各处看到的时刻来自**同一个**时间轴。
     ///
     /// [`TrClock`]: abs_art::TrClock
@@ -91,7 +91,7 @@ where
     /// 都是 `#[inline(always)]` 空实现；配合 [`TrConnCfg::metrics`] 返回的引用，该装配下
     /// 的上报调用点会被单态化消除。
     ///
-    /// 要求 `Clone`：三个循环**不持有核心**（见 [`crate::connection`] 模块文档 §2.2），
+    /// 要求 `Clone`：四个循环**不持有核心**（见 [`crate::connection`] 模块文档），
     /// 建连时必须把 sink 克隆一份进内部共享量。因此这里适合放**廉价可克隆的句柄**
     /// （例如 `&'static T`，或需求方自己的共享句柄）；`crate::metrics` 的模块文档
     /// §3 说明了为什么 mux 不替需求方做 `Arc` / `dyn` 的适配。

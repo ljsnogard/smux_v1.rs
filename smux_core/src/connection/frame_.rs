@@ -1,7 +1,7 @@
 //! 复用帧的线格式（sans-IO）。
 //!
 //! 本模块只描述「字段如何编码进帧、如何从帧还原」，不涉及解复用流程本身——流程
-//! 见 [`crate::connection`] 模块文档 §3。
+//! 见 `session_::demux_`。
 //!
 //! # 帧首字节：`kind` 与 `flags` 合并
 //!
@@ -11,7 +11,7 @@
 //! head = (flags << 4) | kind
 //! ```
 //!
-//! - 低 4 位 `kind`（[`FrameKind`]）：取值 `0x01..=0x09`；`0x00` 与 `0x0A..=0x0F`
+//! - 低 4 位 `kind`（[`FrameKind`]）：取值 `0x01..=0x08`；`0x00` 与 `0x09..=0x0F`
 //!   保留，接收方遇到即 [`MuxError::UnsupportedField`]；
 //! - 高 4 位 `flags`（[`flags`]）：恰好用满 4 位（`FIN` / `RESET` / `ACK` /
 //!   `NO_PAYLOAD`）。
@@ -57,10 +57,10 @@
 //!   部分（字节流上没有可回退的边界，这是本格式的固有约定）；
 //! - 其余字段的顺序不承载语义，接收方必须能处理任意合法顺序（与握手 §3 一致）；
 //! - `LocalDock` / `RemoteDock` 这两个字段合起来**就是**子流身份，因此帧头没有
-//!   channel id 字段（理由见 [`crate::connection`] 模块文档 §4.1）；接收方靠
+//!   channel id 字段（dock 对语义见 `mux_connection::registry_`）；接收方靠
 //!   「本地 dock + 来源 dock」定位子流。**本版本的每一种帧都是子流作用域**，
-//!   因此这对字段在所有帧上都必需——包括保活帧 `PING` / `PONG`
-//!   （保活是为了维持**某条**子流并通告它的接收窗口，见 [`FrameKind::Pulse`]）；
+//!   因此这对字段在所有帧上都必需——包括保活帧 `PULSE`（保活是为了维持**某条**
+//!   子流并通告它的接收窗口，见 [`FrameKind::Pulse`]）；
 //! - `ReasonCode` 只允许出现在 `REJECT` 帧上。当前实现只**校验**它（取值必须能
 //!   装进 `u8`），不把它存进 [`FrameHeader`]：`abs_smux` 的
 //!   `reject_async(reason)` 把拒绝理由当作**载荷**传递，因此这个数值字段目前没有
@@ -68,6 +68,9 @@
 //! - 帧总长（头 + 载荷）不得超过协商出的 `max_packet_size`。校验由中心循环的读路径完成
 //!   （帧长上限来自 [`BasicOpts`](crate::handshake::opts::BasicOpts)，而本模块的
 //!   编解码入口只管子结构），超限即 [`MuxError::FrameTooLarge`]。
+//! - 复用帧**不带 CRC**：底层字节流已经由握手阶段选定的可靠传输保证完整性，
+//!   复用层再算一遍只会给线速数据增加成本。CRC 只出现在握手帧里
+//!   （见 [`crate::handshake`]）。
 //!
 //! # 本模块现在只管**编码**与字段级公共件
 //!
@@ -420,7 +423,7 @@ pub(crate) fn decode_dock_field_(value: usize) -> Result<Dock, MuxError> {
 /// 把 `DATAGRAM` 的 **remote dock** 字段收窄为 [`Dock`]，**允许**协议保留值。
 ///
 /// 与 [`decode_dock_field_`] 的唯一差别是不拒绝 `wildcard` / `unspecified`：数据报的
-/// remote dock 是**地址**而不是**身份**（见 `crate::connection` 模块文档 §4），
+/// remote dock 是**地址**而不是**身份**（见本模块文档的保留值校验），
 /// 「发往 wildcard / unspecified」是对端的策略问题，不是协议违例。local dock 仍然
 /// 必须是真实值——它来自本端已绑定的 telegraph。
 ///
@@ -508,7 +511,7 @@ pub(crate) fn encode_header_(
     // `DATAGRAM` 是**地址**而非**身份**：它的 remote dock 允许取 `wildcard` /
     // `unspecified`（「发到 wildcard」由对端自己的策略决定收还是不收），因此这一条
     // 按帧种类放宽；local dock 仍然是真实值（它来自本端已绑定的 telegraph）。
-    // 见 `crate::connection` 模块文档 §4。
+    // 见本模块文档的保留值校验。
     let (local_dock, remote_dock) = (header.local_dock_, header.remote_dock_);
     if local_dock.is_special() {
         return Result::Err(MuxError::ReservedDock);

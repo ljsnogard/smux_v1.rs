@@ -5,20 +5,14 @@ use core::{
     task::{Context, Poll},
 };
 
-use abs_buff::{
-    Demand,
-    TrBuffTryWrite,
-};
+use abs_buff::{Demand, TrBuffTryWrite};
 use abs_cancel::TrCancellationToken;
 use anylr::SomeOf;
 use buffex::ring::ProducerError;
 use gen_mcf2::gen_may_cancel_future;
 
 use crate::{
-    connection::{
-        TrConnCfg,
-        session_,
-    },
+    connection::{TrConnCfg, session_},
     x_deps::{abs_buff, abs_cancel, anylr, buffex, gen_mcf2},
 };
 
@@ -168,4 +162,3 @@ where
         Option::None => Result::Err(ProducerError::Cancelled),
     }
 }
-

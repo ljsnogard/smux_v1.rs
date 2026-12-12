@@ -233,7 +233,7 @@ fn place_value_(
             }
             // `DATAGRAM` 的 remote dock 是**地址**而非**身份**：允许协议保留值
             // （`wildcard` / `unspecified`），与写侧的放宽点对称，理由见
-            // `crate::connection` 模块文档 §4。
+            // `frame_` 模块文档。
             slots.remote_dock_ = Option::Some(if slots.kind_ == FrameKind::Datagram {
                 decode_dock_field_lenient_(value)?
             } else {

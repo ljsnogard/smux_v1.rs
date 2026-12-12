@@ -7,7 +7,7 @@
 //!    ——这一阶段没有任何东西要被投递到别处，纯粹是两条半边上的字节往返；
 //! 2. **建连接**（本模块）：用默认配置铺开资源策略，把交付物交给
 //!    [`MuxConnection::new`]。**运行时值与作用域值都只在这一段出现**：前者提供计时
-//!    与时刻，后者提供三个循环要投递进去的本地队列。
+//!    与时刻，后者提供四个循环要投递进去的本地队列。
 //!
 //! 之所以把两段分开、而不是合成一个「从 socket 建连接」的调用：握手的协商条目、
 //! 拒绝策略、要不要取消，都是**使用者真会碰**的东西，藏进一层 `async fn` 反而不好用。
@@ -24,7 +24,7 @@
 
 use abs_art_facade::DefaultRt_;
 use abs_buff::{
-    TrBuffRead, TrBuffWrite,
+    TrBuffRead, TrBuffFlush,
     buffer::{TrConsumerState, TrProducerState},
 };
 
@@ -33,12 +33,12 @@ use crate::{
     flow_ctrl::DefaultPolicy,
     handshake::agent::HandshakeDelivery,
     metrics::NoMetrics,
-    x_deps::abs_buff::{self, TrBuffFlush},
+    x_deps::abs_buff,
 };
 
 impl<Tx, Rx> MuxConnection<DefaultConnCfg<Tx, Rx, NoMetrics, DefaultPolicy, DefaultRt_>>
 where
-    Tx: TrBuffWrite<u8> + TrBuffFlush<u8> + TrProducerState + 'static,
+    Tx: TrBuffFlush<u8> + TrProducerState + 'static,
     Rx: TrBuffRead<u8> + TrConsumerState + 'static,
 {
     /// 用**默认配置**把一次成功的握手交付物接成连接。
