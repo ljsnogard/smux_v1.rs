@@ -42,13 +42,10 @@ use abs_mm::CoreAlloc;
 
 
 pub trait TrMuxAllocConfig {
-    /// **待删除**：旧的「连接内部结构分配器」关联类型，迁移期保留。
-    type RegistryAlloc: AllocatorClone + Send + Sync + 'static;
-
-    /// **待删除**：旧的「身份节点分配器」关联类型，迁移期保留。
-    type ChanOwnerAlloc: AllocatorClone + Send + Sync + 'static;
-
     /// 原生容器（树 / MPMC / 锁）的大块页来源；**不要求** `BumpListAlloc`。
+    ///
+    /// 它同时是四个 `BumpListAlloc` 槽位的页来源：槽位只决定策略与页大小，
+    /// 「页从哪个分配器来」由本关联类型统一给出。
     type PageAlloc: AllocatorClone + Send + Sync + 'static;
 }
 
@@ -97,13 +94,11 @@ where
     }
 }
 
-/// `smux_core::connection` 内部**所有分配器用途**的聚合。
+/// `smux_core::connection` 内部**所有槽位**的聚合。
 ///
-/// 每一项对应一类**生命周期**，而不是「一个全局分配器」。
-///
-/// 迁移期说明：旧的 `RegistryAlloc` / `ChanOwnerAlloc` / `AttachAlloc` /
-/// `LocalTableAlloc` / `ConnCoreAlloc` / `PublicAlloc` 仍在 trait 上，供尚未迁移的
-/// 分配点使用；迁移完成后删除（issue #4 的 S5）。
+/// 每一项对应一类**生命周期**，而不是「一个全局分配器」。旧的多用途分配器
+/// （`RegistryAlloc` / `ChanOwnerAlloc` / `AttachAlloc` / `LocalTableAlloc` /
+/// `ConnCoreAlloc` / `PublicAlloc`）已按 issue #4 删除，由下表槽位取代。
 pub trait TrConnAllocCfg
 where
     Self: TrMuxAllocConfig,
@@ -145,18 +140,6 @@ where
     /// **不要求** `TrBumpListAlloc`：`MpmcChan` 内部已有 4 KiB 等待 Slab。
     type MpmcAlloc: AllocatorClone + Send + Sync + 'static;
 
-    /// **待删除**：`Attach` 交接的分配器，迁移期保留。
-    type AttachAlloc: AllocatorClone + Send + Sync + 'static;
-
-    /// **待删除**：数据面本地表分配器，迁移期保留。
-    type LocalTableAlloc: AllocatorClone + Send + Sync + 'static;
-
-    /// **待删除**：连接核心 / 共享量 / 取消令牌分配器，迁移期保留。
-    type ConnCoreAlloc: AllocatorClone + Send + Sync + 'static;
-
-    /// **待删除**：公共报文子流分配器，迁移期保留。
-    type PublicAlloc: AllocatorClone + Send + Sync + 'static;
-
     /// 取槽位实例的页来源。
     fn page_alloc(&self) -> <Self as TrMuxAllocConfig>::PageAlloc;
 
@@ -182,24 +165,6 @@ where
     fn request_page_size(&self) -> PageSize {
         PageSize::P2K
     }
-
-    /// **待删除**：取结构分配器的一个实例。
-    fn registry_alloc(&self) -> Self::RegistryAlloc;
-
-    /// **待删除**：取身份节点分配器的一个实例。
-    fn chan_owner_alloc(&self) -> Self::ChanOwnerAlloc;
-
-    /// **待删除**：取 `Attach` 分配器的实例。
-    fn attach_alloc(&self) -> Self::AttachAlloc;
-
-    /// **待删除**：取本地表分配器的实例。
-    fn local_table_alloc(&self) -> Self::LocalTableAlloc;
-
-    /// **待删除**：取连接核心分配器的实例。
-    fn core_alloc(&self) -> Self::ConnCoreAlloc;
-
-    /// **待删除**：取公共子流分配器的实例。
-    fn public_alloc(&self) -> Self::PublicAlloc;
 }
 
 /// 内建分配器配置：所有槽位以 [`CoreAlloc`] 为页来源（默认即 `Global`）。
@@ -220,8 +185,6 @@ impl<A> TrMuxAllocConfig for SingleConnAllocCfg<A>
 where
     A: 'static + AllocatorClone + Default + Send + Sync,
 {
-    type RegistryAlloc = A;
-    type ChanOwnerAlloc = A;
     type PageAlloc = A;
 }
 
@@ -237,40 +200,12 @@ where
     type LoopLocalAlloc = BuiltinSlot_<A>;
     type RequestAlloc = BuiltinSlot_<A>;
     type MpmcAlloc = A;
-    type AttachAlloc = A;
-    type LocalTableAlloc = A;
-    type ConnCoreAlloc = A;
-    type PublicAlloc = A;
 
     fn page_alloc(&self) -> Self::PageAlloc {
         A::default()
     }
 
     fn mpmc_alloc(&self) -> Self::MpmcAlloc {
-        A::default()
-    }
-
-    fn registry_alloc(&self) -> Self::RegistryAlloc {
-        A::default()
-    }
-
-    fn chan_owner_alloc(&self) -> Self::ChanOwnerAlloc {
-        A::default()
-    }
-
-    fn attach_alloc(&self) -> Self::AttachAlloc {
-        A::default()
-    }
-
-    fn local_table_alloc(&self) -> Self::LocalTableAlloc {
-        A::default()
-    }
-
-    fn core_alloc(&self) -> Self::ConnCoreAlloc {
-        A::default()
-    }
-
-    fn public_alloc(&self) -> Self::PublicAlloc {
         A::default()
     }
 }

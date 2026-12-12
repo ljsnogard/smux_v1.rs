@@ -1119,7 +1119,7 @@ pub(crate) const ATTACH_INBOX_CAP: usize = 64usize;
 /// 写侧 `Attach` 通道的缓冲区。
 type WriteAttachBuf_<C> = MpmcBuf<WriteAttach_<C>, ATTACH_INBOX_CAP>;
 
-/// 写侧 `Attach` 通道的发送端（通道分配器取 `C::AttachAlloc`）。
+/// 写侧 `Attach` 通道的发送端（通道分配器取 `C::MpmcAlloc`）。
 type WriteAttachTx_<C> = mpmc_chan::Sender<
     'static,
     WriteAttach_<C>,
@@ -1151,7 +1151,7 @@ pub(crate) type WriteAttachRecvAsync_<'f, C> = RecvAsync<
 /// 读侧 `Attach` 通道的缓冲区。
 type ReadAttachBuf_<C> = MpmcBuf<ReadAttach_<C>, ATTACH_INBOX_CAP>;
 
-/// 读侧 `Attach` 通道的发送端（通道分配器取 `C::AttachAlloc`）。
+/// 读侧 `Attach` 通道的发送端（通道分配器取 `C::MpmcAlloc`）。
 type ReadAttachTx_<C> = mpmc_chan::Sender<
     'static,
     ReadAttach_<C>,
@@ -1294,7 +1294,7 @@ where
     ///
     /// # 为什么是同步的
     ///
-    /// `C::LocalTableAlloc` 的约束是 `AllocatorClone + Send + Sync`：
+    /// `C::PageAlloc` 的约束是 `AllocatorClone + Send + Sync`：
     /// `Allocator::allocate` 取 `&self`，且 `AllocatorClone` 保证每个克隆都与原件
     /// 等价（谁分配的块谁都能释放）。因此「取一个分配器句柄」只是一次引用计数
     /// `+1`，没有任何需要互斥的共享可变状态。旧实现把它放在注册表的协作式读写锁
@@ -1406,7 +1406,7 @@ where
     ///
     /// # 返回值
     ///
-    /// `(本次释放的 (pair, owner) 列表, 释放后活跃子流是否归零)`。列表按 `RegistryAlloc`
+    /// `(本次释放的 (pair, owner) 列表, 释放后活跃子流是否归零)`。列表按 `RequestAlloc`
     /// 分配，只在**确实有释放**时发生（空 `Vec::new_in` 不分配）。
     ///
     /// [`ChannelState_::claim_release_`]: crate::connection::owner_::ChannelState_::claim_release_
