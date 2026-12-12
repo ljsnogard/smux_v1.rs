@@ -144,6 +144,7 @@ pub use channel_half::{ChannelRx, ChannelTx};
 pub use channel_listener::{ChannelListener, ListenerError};
 pub use config_::{
     SingleConnAllocCfg, CurrentConnCfg, DefaultConnCfg, K_TRANSPORT_RING_CAPACITY, TrConnAllocCfg,
+    TrSlotAlloc,
     TrConnCfg, TrMuxAllocConfig,
 };
 pub use dock_binding::{BindingError, DockBinding};

@@ -80,7 +80,7 @@ type ControlTx_<C> = mpmc_chan::Sender<
     MainLoopRequest_<C>,
     K_MAIN_REQ_CAP,
     ControlBuf_<C>,
-    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc<'static>>,
+    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
 >;
 
 /// 请求通道的接收端类型。
@@ -89,7 +89,7 @@ type ControlRx_<C> = mpmc_chan::Receiver<
     MainLoopRequest_<C>,
     K_MAIN_REQ_CAP,
     ControlBuf_<C>,
-    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc<'static>>,
+    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
 >;
 
 /// `main_loop` 的请求等待 future（`RecvAsync` 是参数载体，`into_future` 之后才登记唤醒）。
@@ -99,7 +99,7 @@ pub(crate) type ControlRecvAsync_<'f, C> = RecvAsync<
     'f,
     MainLoopRequest_<C>,
     ControlBuf_<C>,
-    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc<'static>>,
+    MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
     K_MAIN_REQ_CAP,
 >;
 
@@ -156,7 +156,7 @@ where
             MainLoopRequest_<C>,
             K_MAIN_REQ_CAP,
             _,
-            MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc<'static>>,
+            MpmcChanCfg_<<C as TrConnAllocCfg>::MpmcAlloc>,
         >::new_in(ControlBuf_::<C>::new(), cfg.mpmc_alloc());
         ControlState_ {
             inner_: Shared::new(
