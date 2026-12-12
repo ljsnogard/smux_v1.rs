@@ -87,6 +87,28 @@ where
 /// # Panics
 ///
 /// 第一页分配失败时 panic。测试里没有可恢复的调用方，且第一页失败等价于 OOM。
+/// 测试用：按默认配置建一个连接级静态槽位实例。
+///
+/// 与生产路径同构（同一个 `TrSlotAlloc::create_`），供需要 `Shared<_, ConnStatic>`
+/// 的单测使用；每个用例各拿一个实例，互不影响。
+///
+/// # Panics
+///
+/// 第一页分配失败时 panic（测试里等价于 OOM）。
+#[cfg(test)]
+pub(crate) fn new_test_conn_static_<C>() -> <C as TrConnAllocCfg>::ConnStaticAlloc
+where
+    C: TrConnAllocCfg + Default + 'static,
+{
+    let cfg = C::default();
+    <C::ConnStaticAlloc as crate::connection::TrSlotAlloc>::create_(
+        cfg.page_alloc(),
+        cfg.conn_static_page_size(),
+    )
+    .expect("测试用连接级静态槽位应当可创建")
+}
+
+/// 测试用：造一个使用默认配置分配器的连接级 arena。
 #[cfg(test)]
 pub(crate) fn new_test_arena_<C>() -> ConnArena_<C>
 where

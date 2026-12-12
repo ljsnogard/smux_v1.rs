@@ -575,7 +575,10 @@ where
     C: TrConnAllocCfg + 'static,
 {
     /// 共享本体；一次分配，句柄可克隆。
-    inner_: Shared<PublicChannelInner_, C::PublicAlloc>,
+    ///
+    /// 走连接级静态槽位（[`TrConnAllocCfg::ConnStaticAlloc`]）：它的寿命就是连接，
+    /// 与注册表根 / `MuxCore` 同档。
+    inner_: Shared<PublicChannelInner_, C::ConnStaticAlloc>,
 }
 
 impl<C> Clone for PublicChannel_<C>
@@ -614,8 +617,11 @@ impl<C> PublicChannel_<C>
 where
     C: TrConnAllocCfg + 'static,
 {
-    /// 建一组空唤醒槽（一次 `Shared` 分配，分配器取 `C::PublicAlloc`）。
-    pub(crate) fn new_(cfg: C) -> Self {
+    /// 建一组空唤醒槽（一次 `Shared` 分配，分配器取连接级静态槽位）。
+    ///
+    /// `_cfg` 参数保留是为了与其它 `new_` 的调用形状一致；分配器实例由调用方
+    /// （`CoreBundle_::build_`）从注册表取来，保证全连接只有**一个**槽位实例。
+    pub(crate) fn new_(_cfg: C, conn_static_alloc: C::ConnStaticAlloc) -> Self {
         PublicChannel_ {
             inner_: Shared::new(
                 PublicChannelInner_ {
@@ -626,7 +632,7 @@ where
                     tx_closed_: AtomicBool::new(false),
                     rx_closed_: AtomicBool::new(false),
                 },
-                cfg.public_alloc(),
+                conn_static_alloc,
             ),
         }
     }

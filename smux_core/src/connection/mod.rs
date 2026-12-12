@@ -172,10 +172,13 @@ pub(crate) type ConnAlloc_<C> =
 pub(crate) type ConnChanOwnerAlloc_<C> =
     <ConnAllocCfg_<C> as TrMuxAllocConfig>::ChanOwnerAlloc;
 
-/// 连接核心 / 共享量 / 取消令牌的分配器投影。
+/// 连接核心 / 共享量 / 取消令牌的分配器投影（issue #4 的连接级静态槽位）。
+pub(crate) type ConnStaticAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::ConnStaticAlloc;
+
+/// **待删除**：连接核心 / 共享量 / 取消令牌的旧分配器投影。
 pub(crate) type ConnCoreAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::ConnCoreAlloc;
 
-/// 公共报文子流（`PublicChannel_` 与两条 ring）的分配器投影。
+/// **待删除**：公共报文子流的旧分配器投影。
 pub(crate) type ConnPublicAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::PublicAlloc;
 pub(crate) use control_state_::{
     ControlState_, HINT_MAIN_RELEASE, HINT_MAIN_RESET, HINT_MAIN_RETIRED, HINT_MAIN_TIMER,
@@ -183,7 +186,7 @@ pub(crate) use control_state_::{
 };
 pub(crate) use arena_::{ConnArena_, TcsOf_, new_arena_};
 #[cfg(test)]
-pub(crate) use arena_::new_test_arena_;
+pub(crate) use arena_::{new_test_arena_, new_test_conn_static_};
 pub(crate) use main_loop::{EstablishRole_, MainLoopErr_, MainLoopReply_, MainLoopRequest_, TcsReply_, main_loop_async_};
 pub(crate) use tcs_::{TcsAbandonGuard_, Tcs_};
 pub(crate) use mux_connection::{ReadOutgoingErr_, ReserveErr_};

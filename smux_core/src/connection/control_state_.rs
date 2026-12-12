@@ -108,8 +108,8 @@ pub(crate) struct ControlState_<C>
 where
     C: TrConnAllocCfg + 'static,
 {
-    /// 共享本体；一次分配，句柄可克隆。
-    inner_: Shared<ControlStateInner_<C>, C::RegistryAlloc>,
+    /// 共享本体；一次分配，句柄可克隆。走连接级静态槽位（寿命 = 连接）。
+    inner_: Shared<ControlStateInner_<C>, C::ConnStaticAlloc>,
 }
 
 impl<C> Clone for ControlState_<C>
@@ -150,8 +150,10 @@ where
 {
     /// 建一条空的请求通道与提示位（一次 `Shared` 分配）。
     ///
-    /// 通道的外层 `Arc` 与缓存用 `alloc` 分配；等待 chunk 在首次 park 时申请。
-    pub(crate) fn new_(cfg: C) -> Self {
+    /// 通道的外层 `Arc` 与缓存用 `cfg.mpmc_alloc()` 分配；等待 chunk 在首次 park
+    /// 时申请。`Shared` 本体走连接级静态槽位——实例由 `CoreBundle_::build_` 从注册表
+    /// 取来，保证全连接只有一个槽位实例。
+    pub(crate) fn new_(cfg: C, conn_static_alloc: C::ConnStaticAlloc) -> Self {
         let (tx_, rx_) = MpmcChan::<
             MainLoopRequest_<C>,
             K_MAIN_REQ_CAP,
@@ -166,7 +168,7 @@ where
                     main_hint_: HintSlot_::new_(),
                     timer_signal_: TimerSignal_::new_(),
                 },
-                cfg.registry_alloc(),
+                conn_static_alloc,
             ),
         }
     }
@@ -267,7 +269,10 @@ mod tests_ {
     fn control_state_is_fifo_and_closes_() {
         let cfg = SingleConnAllocCfg::default();
         let arena = crate::connection::new_test_arena_::<SingleConnAllocCfg>();
-        let ctl = ControlState_::<SingleConnAllocCfg>::new_(cfg);
+        let ctl = ControlState_::<SingleConnAllocCfg>::new_(
+            cfg,
+            crate::connection::new_test_conn_static_::<SingleConnAllocCfg>(),
+        );
         for dock in [1u32, 2u32] {
             let reply = Tcs_::new_(&arena).expect("测试 arena 可用");
             assert!(

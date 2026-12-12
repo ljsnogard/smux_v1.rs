@@ -79,7 +79,7 @@ where
     C: TrConnCfg,
 {
     /// 指向演员核心的强引用；最后一个强引用消失时核心析构（并触发收尾）。
-    core_: Shared<MuxCore<C>, conn::ConnCoreAlloc_<C>>,
+    core_: Shared<MuxCore<C>, conn::ConnStaticAlloc_<C>>,
 }
 
 impl<C> Clone for MuxConnection<C>
@@ -161,7 +161,7 @@ where
     ) -> Self
     where
         C: 'static + Clone,
-        conn::ConnCoreAlloc_<C>: 'static,
+        conn::ConnStaticAlloc_<C>: 'static,
         C::Rt: ScopeHost,
     {
         let rt = config.runtime();
@@ -188,7 +188,7 @@ where
     ) -> Self
     where
         C: 'static + Clone,
-        conn::ConnCoreAlloc_<C>: 'static,
+        conn::ConnStaticAlloc_<C>: 'static,
         S: TrLocalScope + Clone + 'static,
     {
         Self::new_with_rt_(clock_rt, scope, delivery, config)
@@ -203,7 +203,7 @@ where
     ) -> Self
     where
         C: 'static + Clone,
-        conn::ConnCoreAlloc_<C>: 'static,
+        conn::ConnStaticAlloc_<C>: 'static,
         S: TrLocalScope + Clone + 'static,
     {
         let HandshakeDelivery { opts, tx, rx } = delivery;
@@ -323,7 +323,7 @@ struct CoreBundle_<C>
 where
     C: TrConnCfg,
 {
-    core_: Shared<MuxCore<C>, conn::ConnCoreAlloc_<C>>,
+    core_: Shared<MuxCore<C>, conn::ConnStaticAlloc_<C>>,
     shared_: session_::MuxShared_<C>,
     control_: ControlState_<conn::ConnAllocCfg_<C>>,
     public_tx_w_: BufferedTx,
@@ -347,7 +347,6 @@ where
         let pending_msg_cap = config.pending_msg_capacity();
         // 分配器配置按值交给各结构（它是「取分配器的配方」，不是可克隆的句柄）；
         // 每处各取一次。
-        let core_alloc: conn::ConnCoreAlloc_<C> = config.alloc_cfg().core_alloc();
         let public_alloc: conn::ConnPublicAlloc_<C> =
             config.alloc_cfg().public_alloc();
         // 建连这一刻就是连接的 epoch；此后协议里的时间量一律是「自它起算的毫秒」。
@@ -356,7 +355,10 @@ where
         // 注册表建连时按用途从配置取走各自的分配器实例（结构 / 身份节点 /
         // `Attach` 通道 / 取消令牌）。
         let reg = ChannelRegistry_::new_(opts.basic_opts.clone(), config.alloc_cfg());
-        let control = ControlState_::new_(config.alloc_cfg());
+        // 连接级静态槽位的唯一实例由注册表持有；这里只取克隆，保证 `MuxCore` /
+        // 控制面 / 公共子流与注册表落在**同一个** `BumpListAlloc` 里。
+        let conn_static_alloc = reg.conn_static_alloc_();
+        let control = ControlState_::new_(config.alloc_cfg(), conn_static_alloc.clone());
         // 公共报文子流：两条普通 ring + 四路唤醒槽。容量下界保证一个最大控制帧的
         // chunk 能完整写进空 ring（设计稿 §5.3）；建环失败等同连接建立失败。
         let public_cap = PublicChunkIo_::ring_capacity_(max_packet_size);
@@ -370,7 +372,7 @@ where
             ring_::new_buffered_channel(owner)
                 .expect("公共 RX ring：容量由 max_packet_size 决定，失败等同分配失败")
         };
-        let public = PublicChannel_::new_(config.alloc_cfg());
+        let public = PublicChannel_::new_(config.alloc_cfg(), conn_static_alloc.clone());
 
         // 指标接收方在**建连这一刻**从配置克隆一份：循环不持有核心，拿不到
         // `MuxCore`，只能像运行时值那样自持一份（见 `core_` 模块文档「队列保活」）。
@@ -408,7 +410,7 @@ where
                 conn_clock.epoch_(),
                 loops,
             ),
-            core_alloc,
+            conn_static_alloc,
         );
 
         CoreBundle_ {
