@@ -40,7 +40,7 @@
 //! 那块内存，因此构建失败只会是**配置错误**，由调用方决定如何处理。
 
 use core::{
-    alloc::{Allocator, AllocatorClone, Layout},
+    alloc::{AllocatorClone, Layout},
     borrow::{Borrow, BorrowMut},
     mem::{ManuallyDrop, MaybeUninit, offset_of},
     ops::{Deref, DerefMut},

@@ -357,7 +357,7 @@ where
     C: TrConnAllocCfg + 'static,
 {
     /// 该 channel 身份节点的类型化句柄（登记身份时建立；窗口参数在最终裁决时安装）。
-    rec_: ChannelOwner_<C::ChanOwnerAlloc>,
+    rec_: ChannelOwner_<C::IdentityNodeAlloc>,
 
     /// 入向建流请求的状态。
     inbound_: Inbound_,
@@ -381,7 +381,7 @@ where
     /// `msg_app_` 只在入向请求上非空（等 `TakeInbound` 取走）；`msg_main_` 在两种
     /// 角色上都有（发起方的 outgoing 由 main 读）。
     fn new_(
-        rec_: ChannelOwner_<C::ChanOwnerAlloc>,
+        rec_: ChannelOwner_<C::IdentityNodeAlloc>,
         msg_app_: Option<PendingMsgApp_>,
         msg_main_: Option<PendingMsgMain_>,
     ) -> Self {
@@ -419,10 +419,10 @@ where
     /// 保留在表槽里是为了形状统一，以及后续「按 `remote_dock` 路由 DATAGRAM」能直接
     /// 从身份表拿到该端点的节点。
     #[allow(dead_code)]
-    Telegraph(TelegraphOwner_<C::ChanOwnerAlloc>),
+    Telegraph(TelegraphOwner_<C::IdentityNodeAlloc>),
 
     /// 监听器（键的 `remote` 固定为 `wildcard`）。
-    Listener(LsnOwner_<C::ChanOwnerAlloc>),
+    Listener(LsnOwner_<C::IdentityNodeAlloc>),
 
     /// 已关闭、宽限期内的子流身份（键的 `remote` 是具体值）。
     WaitClose(WaitCloseCtx_),
@@ -438,7 +438,7 @@ where
 {
     /// 绑定方已丢弃：main 据此解绑（P4 的 Drop 位化）。
     #[allow(dead_code, reason = "P4 DockBinding 位化时读取")]
-    unbind_requested_: Shared<core::sync::atomic::AtomicBool, C::ChanOwnerAlloc>,
+    unbind_requested_: Shared<core::sync::atomic::AtomicBool, C::IdentityNodeAlloc>,
 
     /// 该 dock 是否已被某个 [`DockBinding`] **独占绑定**。
     ///
@@ -482,7 +482,7 @@ where
     C: TrConnAllocCfg + 'static,
 {
     /// 空条目（未绑定、无子流、不欠归还）。
-    fn new_(alloc: C::ChanOwnerAlloc) -> Self {
+    fn new_(alloc: C::IdentityNodeAlloc) -> Self {
         DockCtx_ {
             unbind_requested_: Shared::new(
                 core::sync::atomic::AtomicBool::new(false),
@@ -709,7 +709,7 @@ where
     /// # Errors
     ///
     /// 两个来源都空 → [`ReserveErr_::DockInUse`]（候选耗尽）。
-    fn take_free_dock_(&mut self, owner_alloc: &C::ChanOwnerAlloc) -> Result<Dock, ReserveErr_> {
+    fn take_free_dock_(&mut self, owner_alloc: &C::IdentityNodeAlloc) -> Result<Dock, ReserveErr_> {
         while let Option::Some(dock) = self.reusable_docks_.pop_front() {
             if !self.is_free_dock_(dock) {
                 // 入池之后才变脏（见上）：池不做就地摘除，只能消费掉它。
@@ -1228,10 +1228,6 @@ where
     /// 持有的克隆等价（谁分配的块谁都能释放）。
     alloc_: C::RegistryAlloc,
 
-    /// 身份节点分配器的**锁外克隆**：`ChannelOwner_` / `DockBinding_` 等节点在
-    /// 临界区内创建时直接用它，不必为「取一个分配器句柄」额外取锁。
-    owner_alloc_: C::ChanOwnerAlloc,
-
     /// 数据面本地表分配器的**锁外克隆**：读 / 写循环启动时取一次，用来建各自的
     /// 本地表。分配器是并发安全的纯句柄，克隆不需要任何互斥（见
     /// [`ChannelRegistry_::local_table_alloc_`] 的文档）。
@@ -1246,7 +1242,6 @@ where
     conn_static_alloc_: C::ConnStaticAlloc,
 
     /// 身份节点槽位：身份节点、`unbind_requested_` 与子流环控制块。
-    #[allow(dead_code, reason = "身份节点迁移在后续提交接线")]
     identity_node_alloc_: C::IdentityNodeAlloc,
 
     /// 请求 / 事务槽位：`Tcs_`、pending ring、建流暂存与冷路径 `Vec`。
@@ -1271,7 +1266,6 @@ where
             arena_: self.arena_.clone(),
             // 分配器句柄按值克隆：只加共享计数，不复制分配器状态。
             alloc_: self.alloc_.clone(),
-            owner_alloc_: self.owner_alloc_.clone(),
             table_alloc_: self.table_alloc_.clone(),
             conn_static_alloc_: self.conn_static_alloc_.clone(),
             identity_node_alloc_: self.identity_node_alloc_.clone(),
@@ -1322,7 +1316,7 @@ where
         cancel: K,
     ) -> Result<
         alloc::vec::Vec<
-            ((Dock, Dock), ChannelOwner_<C::ChanOwnerAlloc>),
+            ((Dock, Dock), ChannelOwner_<C::IdentityNodeAlloc>),
             C::RegistryAlloc,
         >,
         ReserveErr_,
@@ -1353,7 +1347,7 @@ where
         cancel: K,
     ) -> Result<
         alloc::vec::Vec<
-            ((Dock, Dock), ChannelOwner_<C::ChanOwnerAlloc>),
+            ((Dock, Dock), ChannelOwner_<C::IdentityNodeAlloc>),
             C::RegistryAlloc,
         >,
         ReserveErr_,
@@ -1427,7 +1421,7 @@ where
     ) -> Result<
         (
             alloc::vec::Vec<
-                ((Dock, Dock), ChannelOwner_<C::ChanOwnerAlloc>),
+                ((Dock, Dock), ChannelOwner_<C::IdentityNodeAlloc>),
                 C::RegistryAlloc,
             >,
             bool,
@@ -1559,7 +1553,6 @@ where
         ];
         // 仍按旧用途取分配器（尚未迁移的分配点用）。
         let alloc = cfg.registry_alloc();
-        let owner_alloc = cfg.chan_owner_alloc();
         let table_alloc = cfg.page_alloc();
         let attach_alloc = cfg.mpmc_alloc();
         // 连接级 bump arena：页来源取注入的结构分配器，因此完成源仍落在调用方
@@ -1628,7 +1621,6 @@ where
             loops_: loops,
             arena_,
             alloc_,
-            owner_alloc_: owner_alloc,
             table_alloc_: table_alloc,
             conn_static_alloc_: conn_static_alloc,
             identity_node_alloc_: identity_node_alloc,
@@ -1902,7 +1894,7 @@ where
         now_millis: u64,
         msg_cap: usize,
         cancel: K,
-    ) -> Result<(ChannelOwner_<C::ChanOwnerAlloc>, PendingMsgApp_), ReserveErr_> {
+    ) -> Result<(ChannelOwner_<C::IdentityNodeAlloc>, PendingMsgApp_), ReserveErr_> {
         let state = {
             let mut session = self.root_.inner_.acquire_session();
             let mut guard = acquire_write_(&mut session, cancel).await?;
@@ -1938,7 +1930,7 @@ where
                 return Result::Err(ReserveErr_::DockChanLimit);
             }
 
-            let state = new_owner_(self.owner_alloc_.clone());
+            let state = new_owner_(self.identity_node_alloc_.clone());
             // 建流期 message ring：每个 pending channel 一对（设计稿 §5.10）。
             // 冷路径；容量 / 分配失败与连接建立同级（Q15 的口径）。
             let (msg_app, msg_main) = new_pending_msg_(msg_cap, self.alloc_.clone())
@@ -1952,7 +1944,7 @@ where
             if !inner.docks_.contains_key(local_dock) {
                 inner
                     .docks_
-                    .insert(local_dock, DockCtx_::new_(self.owner_alloc_.clone()));
+                    .insert(local_dock, DockCtx_::new_(self.identity_node_alloc_.clone()));
             }
             let dock = inner
                 .docks_
@@ -2067,7 +2059,7 @@ where
         local_dock: Dock,
         remote_dock: Dock,
         cancel: K,
-    ) -> Result<Option<ChannelOwner_<C::ChanOwnerAlloc>>, ReserveErr_> {
+    ) -> Result<Option<ChannelOwner_<C::IdentityNodeAlloc>>, ReserveErr_> {
         let mut session = self.root_.inner_.acquire_session();
         let guard = acquire_read_(&mut session, cancel).await?;
         let inner = &*guard;
@@ -2092,7 +2084,7 @@ where
         now_millis: u64,
         msg_cap: usize,
         cancel: K,
-    ) -> Result<ChannelOwner_<C::ChanOwnerAlloc>, ReserveErr_> {
+    ) -> Result<ChannelOwner_<C::IdentityNodeAlloc>, ReserveErr_> {
         // 先登记身份（自带配额与重复检查），再标成「待决入向请求」。
         let (state, msg_app) = self
             .reserve_channel_(
@@ -2299,7 +2291,7 @@ where
         &self,
         local_dock: Dock,
         cancel: K,
-    ) -> Result<Option<(Dock, ChannelOwner_<C::ChanOwnerAlloc>, PendingMsgApp_)>, ReserveErr_> {
+    ) -> Result<Option<(Dock, ChannelOwner_<C::IdentityNodeAlloc>, PendingMsgApp_)>, ReserveErr_> {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel).await?;
         let inner = &mut *guard;
@@ -2392,7 +2384,7 @@ where
         &self,
         local_dock: Dock,
         cancel: K,
-    ) -> Result<(Dock, Shared<core::sync::atomic::AtomicBool, C::ChanOwnerAlloc>), ReserveErr_> {
+    ) -> Result<(Dock, Shared<core::sync::atomic::AtomicBool, C::IdentityNodeAlloc>), ReserveErr_> {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel).await?;
         let inner = &mut *guard;
@@ -2403,7 +2395,7 @@ where
         if !inner.docks_.contains_key(local_dock) {
             inner
                 .docks_
-                .insert(local_dock, DockCtx_::new_(self.owner_alloc_.clone()));
+                .insert(local_dock, DockCtx_::new_(self.identity_node_alloc_.clone()));
         }
         let dock = inner
             .docks_
@@ -2466,7 +2458,7 @@ where
                 if !inner.docks_.contains_key(local_dock) {
                     inner
                         .docks_
-                        .insert(local_dock, DockCtx_::new_(self.owner_alloc_.clone()));
+                        .insert(local_dock, DockCtx_::new_(self.identity_node_alloc_.clone()));
                 }
                 if let Option::Some((_, dock)) = inner.docks_.get_mut(local_dock) {
                     dock.pending_return_ = true;
@@ -2499,14 +2491,14 @@ where
     pub(crate) async fn bind_any_dock_<K: TrCancellationToken>(
         &self,
         cancel: K,
-    ) -> Result<(Dock, Shared<core::sync::atomic::AtomicBool, C::ChanOwnerAlloc>), ReserveErr_> {
+    ) -> Result<(Dock, Shared<core::sync::atomic::AtomicBool, C::IdentityNodeAlloc>), ReserveErr_> {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel).await?;
         // 锁内复查关闭标志：不再自行安排新的 dock（见 `begin_close_`）。
         if self.is_closing_() {
             return Result::Err(ReserveErr_::Closing);
         }
-        let dock = guard.take_free_dock_(&self.owner_alloc_)?;
+        let dock = guard.take_free_dock_(&self.identity_node_alloc_)?;
         let unbind_ = guard
             .docks_
             .get(dock)
@@ -2529,7 +2521,7 @@ where
         &self,
         local_dock: Dock,
         cancel: K,
-    ) -> Result<LsnOwner_<C::ChanOwnerAlloc>, ReserveErr_> {
+    ) -> Result<LsnOwner_<C::IdentityNodeAlloc>, ReserveErr_> {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel).await?;
         let inner = &mut *guard;
@@ -2549,7 +2541,7 @@ where
             Option::Some(_) => Result::Err(ReserveErr_::DockInUse),
             Option::None => {
                 // 身份节点由调用方注入的分配器建立；它内部零堆分配（入向通知是内联槽）。
-                let rec = new_listener_owner_(self.owner_alloc_.clone());
+                let rec = new_listener_owner_(self.identity_node_alloc_.clone());
                 inner
                     .bindings_
                     .insert(listener_key_(local_dock), BindingSlot_::Listener(rec.clone()));
@@ -2587,7 +2579,7 @@ where
         &self,
         local_dock: Dock,
         cancel: K,
-    ) -> Result<TelegraphOwner_<C::ChanOwnerAlloc>, ReserveErr_> {
+    ) -> Result<TelegraphOwner_<C::IdentityNodeAlloc>, ReserveErr_> {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel).await?;
         let inner = &mut *guard;
@@ -2601,7 +2593,7 @@ where
         {
             return Result::Err(ReserveErr_::DockInUse);
         }
-        let rec = new_telegraph_owner_(self.owner_alloc_.clone());
+        let rec = new_telegraph_owner_(self.identity_node_alloc_.clone());
         inner
             .bindings_
             .insert(telegraph_key_(local_dock), BindingSlot_::Telegraph(rec.clone()));
@@ -2996,12 +2988,16 @@ mod tests_ {
     use alloc::{vec, vec::Vec};
     use std::{collections::BTreeMap, time::Duration};
 
-    use mm_ptr::x_deps::abs_mm::CoreAlloc;
-
     use crate::{
-        connection::{Dock, ReserveErr_, SingleConnAllocCfg, owner_::ChannelOwner_},
+        connection::{
+            Dock, ReserveErr_, SingleConnAllocCfg, TrConnAllocCfg,
+            owner_::ChannelOwner_,
+        },
         handshake::opts::BasicOpts,
     };
+
+    /// 测试里身份节点槽位的具体类型（内建配置）。
+    type OwnerAlloc_ = <SingleConnAllocCfg as TrConnAllocCfg>::IdentityNodeAlloc;
 
     use super::*;
 
@@ -3021,7 +3017,7 @@ mod tests_ {
             &self,
             local_dock: Dock,
             remote_dock: Dock,
-        ) -> impl core::future::Future<Output = Result<ChannelOwner_<CoreAlloc>, ReserveErr_>>;
+        ) -> impl core::future::Future<Output = Result<ChannelOwner_<OwnerAlloc_>, ReserveErr_>>;
         fn release_channel_t_(
             &self,
             local_dock: Dock,
@@ -3030,15 +3026,15 @@ mod tests_ {
         fn reserve_listener_t_(
             &self,
             local_dock: Dock,
-        ) -> impl core::future::Future<Output = Result<LsnOwner_<CoreAlloc>, ReserveErr_>>;
+        ) -> impl core::future::Future<Output = Result<LsnOwner_<OwnerAlloc_>, ReserveErr_>>;
         fn reserve_listener_with_t_(
             &self,
             local_dock: Dock,
-        ) -> impl core::future::Future<Output = Result<LsnOwner_<CoreAlloc>, ReserveErr_>>;
+        ) -> impl core::future::Future<Output = Result<LsnOwner_<OwnerAlloc_>, ReserveErr_>>;
         fn reserve_telegraph_t_(
             &self,
             local_dock: Dock,
-        ) -> impl core::future::Future<Output = Result<TelegraphOwner_<CoreAlloc>, ReserveErr_>>;
+        ) -> impl core::future::Future<Output = Result<TelegraphOwner_<OwnerAlloc_>, ReserveErr_>>;
         fn release_telegraph_t_(
             &self,
             local_dock: Dock,
@@ -3060,17 +3056,17 @@ mod tests_ {
             &self,
             local_dock: Dock,
             remote_dock: Dock,
-        ) -> impl core::future::Future<Output = Option<ChannelOwner_<CoreAlloc>>>;
+        ) -> impl core::future::Future<Output = Option<ChannelOwner_<OwnerAlloc_>>>;
         fn reserve_inbound_t_(
             &self,
             local_dock: Dock,
             remote_dock: Dock,
             report: WindowReport,
-        ) -> impl core::future::Future<Output = Result<ChannelOwner_<CoreAlloc>, ReserveErr_>>;
+        ) -> impl core::future::Future<Output = Result<ChannelOwner_<OwnerAlloc_>, ReserveErr_>>;
         fn take_pending_inbound_t_(
             &self,
             local_dock: Dock,
-        ) -> impl core::future::Future<Output = Option<(Dock, ChannelOwner_<CoreAlloc>)>>;
+        ) -> impl core::future::Future<Output = Option<(Dock, ChannelOwner_<OwnerAlloc_>)>>;
         fn take_inbound_report_t_(
             &self,
             local_dock: Dock,
@@ -3102,7 +3098,7 @@ mod tests_ {
             &self,
             local_dock: Dock,
             remote_dock: Dock,
-        ) -> Result<ChannelOwner_<CoreAlloc>, ReserveErr_> {
+        ) -> Result<ChannelOwner_<OwnerAlloc_>, ReserveErr_> {
             self.reserve_channel_(
                 local_dock,
                 remote_dock,
@@ -3120,7 +3116,7 @@ mod tests_ {
                 .await;
         }
 
-    async fn reserve_listener_t_(&self, local_dock: Dock) -> Result<LsnOwner_<CoreAlloc>, ReserveErr_> {
+    async fn reserve_listener_t_(&self, local_dock: Dock) -> Result<LsnOwner_<OwnerAlloc_>, ReserveErr_> {
             self.reserve_listener_(local_dock, NonCancellableToken::new())
                 .await
         }
@@ -3128,12 +3124,12 @@ mod tests_ {
     async fn reserve_listener_with_t_(
             &self,
             local_dock: Dock,
-        ) -> Result<LsnOwner_<CoreAlloc>, ReserveErr_> {
+        ) -> Result<LsnOwner_<OwnerAlloc_>, ReserveErr_> {
             self.reserve_listener_(local_dock, NonCancellableToken::new())
                 .await
         }
 
-    async fn reserve_telegraph_t_(&self, local_dock: Dock) -> Result<TelegraphOwner_<CoreAlloc>, ReserveErr_> {
+    async fn reserve_telegraph_t_(&self, local_dock: Dock) -> Result<TelegraphOwner_<OwnerAlloc_>, ReserveErr_> {
             self.reserve_telegraph_(local_dock, NonCancellableToken::new())
                 .await
         }
@@ -3172,7 +3168,7 @@ mod tests_ {
             &self,
             local_dock: Dock,
             remote_dock: Dock,
-        ) -> Option<ChannelOwner_<CoreAlloc>> {
+        ) -> Option<ChannelOwner_<OwnerAlloc_>> {
             self.channel_owner_(local_dock, remote_dock, NonCancellableToken::new())
                 .await
                 .expect("测试里不该被取消")
@@ -3183,7 +3179,7 @@ mod tests_ {
             local_dock: Dock,
             remote_dock: Dock,
             report: WindowReport,
-        ) -> Result<ChannelOwner_<CoreAlloc>, ReserveErr_> {
+        ) -> Result<ChannelOwner_<OwnerAlloc_>, ReserveErr_> {
             self.reserve_inbound_(
                 local_dock,
                 remote_dock,
@@ -3198,7 +3194,7 @@ mod tests_ {
     async fn take_pending_inbound_t_(
             &self,
             local_dock: Dock,
-        ) -> Option<(Dock, ChannelOwner_<CoreAlloc>)> {
+        ) -> Option<(Dock, ChannelOwner_<OwnerAlloc_>)> {
             self.take_pending_inbound_(local_dock, NonCancellableToken::new())
                 .await
                 .expect("测试里不该被取消")
@@ -3951,7 +3947,7 @@ mod tests_ {
     ///
     /// 内联槽只有「登记 → 复检」两态，没有 `flume` 那样的 `try_recv`，因此测试里用
     /// 一次 `poll_wait_` 表达「现在有没有待处理的通知」。
-    fn lsn_pending_(rec: &LsnOwner_<CoreAlloc>) -> bool {
+    fn lsn_pending_(rec: &LsnOwner_<OwnerAlloc_>) -> bool {
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         rec.poll_wait_(&mut cx).is_ready()
     }
@@ -4798,7 +4794,9 @@ mod tests_ {
                     .is_ok()
             );
         }
-        let token = CancelToken_::new_(CoreAlloc);
+        let token = CancelToken_::new_(
+            crate::connection::new_test_conn_static_::<SingleConnAllocCfg>(),
+        );
         let pending = WriteAttach_::new_tg_ready_(Dock::new(0x42u32));
         let pending_fut = registry.push_write_attach_async_(pending, token.clone());
         let mut push = core::pin::pin!(pending_fut);

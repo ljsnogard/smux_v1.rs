@@ -24,7 +24,7 @@ pub(super) struct ReadEntry_<C>
 where
     C: TrConnAllocCfg + 'static,
 {
-    pub(super) owner_: ChannelOwner_<C::ChanOwnerAlloc>,
+    pub(super) owner_: ChannelOwner_<C::IdentityNodeAlloc>,
     pub(super) writer_: BufferedTx,
 }
 
@@ -33,7 +33,7 @@ pub(super) struct WriteEntry_<C>
 where
     C: TrConnAllocCfg + 'static,
 {
-    pub(super) owner_: ChannelOwner_<C::ChanOwnerAlloc>,
+    pub(super) owner_: ChannelOwner_<C::IdentityNodeAlloc>,
     pub(super) reader_: BufferedRx,
 
     /// 「对端 `FIN` 已经推进过拆流记账」：状态位是持久的，没有这一格，写循环每轮
@@ -82,7 +82,7 @@ where
     C: TrConnAllocCfg + 'static,
 {
     /// 该端点的身份节点句柄（含发送长度队列）。
-    pub(super) owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
+    pub(super) owner_: TelegraphOwner_<C::IdentityNodeAlloc>,
 
     /// 会话侧发送环读端（应用写、本循环读）。
     pub(super) reader_: BufferedRx,

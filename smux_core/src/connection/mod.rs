@@ -168,25 +168,20 @@ pub(crate) type ConnAlloc_<C> =
     <<C as TrConnCfg>::AllocCfg<'static> as TrMuxAllocConfig>::RegistryAlloc;
 
 /// 身份节点（`ChannelOwner_` / `TgOwner_` / `LsnOwner_` 里的 `Shared` 节点，以及
-/// `DockCtx_` 的 `unbind_requested_` 标志）的分配器投影。
+/// `DockCtx_` 的 `unbind_requested_` 标志）的分配器投影（identity 槽位）。
 pub(crate) type ConnChanOwnerAlloc_<C> =
-    <ConnAllocCfg_<C> as TrMuxAllocConfig>::ChanOwnerAlloc;
+    <ConnAllocCfg_<C> as TrConnAllocCfg>::IdentityNodeAlloc;
 
 /// 连接核心 / 共享量 / 取消令牌的分配器投影（issue #4 的连接级静态槽位）。
 pub(crate) type ConnStaticAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::ConnStaticAlloc;
 
-/// **待删除**：连接核心 / 共享量 / 取消令牌的旧分配器投影。
-pub(crate) type ConnCoreAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::ConnCoreAlloc;
-
-/// **待删除**：公共报文子流的旧分配器投影。
-pub(crate) type ConnPublicAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::PublicAlloc;
 pub(crate) use control_state_::{
     ControlState_, HINT_MAIN_RELEASE, HINT_MAIN_RESET, HINT_MAIN_RETIRED, HINT_MAIN_TIMER,
     HINT_MAIN_TX_DRAINED, HINT_MAIN_WINDOW_DIRTY,
 };
 pub(crate) use arena_::{ConnArena_, TcsOf_, new_arena_};
 #[cfg(test)]
-pub(crate) use arena_::{new_test_arena_, new_test_conn_static_};
+pub(crate) use arena_::{new_test_arena_, new_test_conn_static_, new_test_identity_node_};
 pub(crate) use main_loop::{EstablishRole_, MainLoopErr_, MainLoopReply_, MainLoopRequest_, TcsReply_, main_loop_async_};
 pub(crate) use tcs_::{TcsAbandonGuard_, Tcs_};
 pub(crate) use mux_connection::{ReadOutgoingErr_, ReserveErr_};

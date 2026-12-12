@@ -9,10 +9,10 @@
         buffer::{TrSegmMut, TrSegmRef}};
     use abs_cancel::{CancelledToken, TrMayCancel};
     use buffex::ring::ConsumerError;
-    use mm_ptr::x_deps::abs_mm::CoreAlloc;
 
     use crate::{
         connection::{
+            new_test_identity_node_,
             owner_::{AbortCode_, new_owner_},
             ring_::test_support_::make_test_channel_,
             test_support_::{TestMuxConfig_, make_test_conn_},
@@ -44,7 +44,7 @@
     /// - 判断：返回的 `(Tx, Rx)` 即被测对象；构建失败即测试失败。
     pub(super) fn make_halves_() -> (TestTx, TestRx) {
         let (half_tx, half_rx) = make_test_channel_(64usize);
-        let owner = new_owner_(CoreAlloc);
+        let owner = new_owner_(new_test_identity_node_::<crate::connection::SingleConnAllocCfg>());
         owner.install_(&DefaultPolicy, 64usize);
         let conn = make_test_conn_();
         let local = Dock::new(3u32);

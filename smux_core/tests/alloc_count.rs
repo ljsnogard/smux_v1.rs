@@ -597,10 +597,13 @@ where
         "绑定 + 监听阶段发生了 {} 次全局分配（9 个 dock）——listener 通知或 retired 列表可能又回到了堆上",
         bind_global.allocs_
     );
+    // issue #4 R3（身份节点槽位化）后的实测：**38 次**。身份节点（`Shared<DockBinding_>`
+    // 与其 `unbind_requested_`）不再逐个小块落到注入分配器，改为 `IdentityNodeAlloc`
+    // 的 P2K 页内块；剩下的是请求通道等待节点、retired 临时列表与 per-loop bump 页。
     assert_eq!(
-        bind_injected.allocs_, 48usize,
-        "9 个 dock（1 binding + 8 listener）实测 48 次注入分配（身份节点 + 请求通道\
-         等待节点 + retired 临时列表 + 8 次 per-loop bump 页），实际 {}",
+        bind_injected.allocs_, 38usize,
+        "9 个 dock（1 binding + 8 listener）实测 38 次注入分配（请求通道等待节点 + \
+         retired 临时列表 + per-loop bump 页；身份节点已进 IdentityNodeAlloc），实际 {}",
         bind_injected.allocs_
     );
     // -- 阶段 3：建 K_CHANNELS 条子流（不含数据）；逐条打印注入分配的增量。

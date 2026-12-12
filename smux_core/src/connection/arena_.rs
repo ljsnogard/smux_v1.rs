@@ -108,6 +108,24 @@ where
     .expect("测试用连接级静态槽位应当可创建")
 }
 
+/// 测试用：按默认配置建一个身份节点槽位实例。
+///
+/// # Panics
+///
+/// 第一页分配失败时 panic（测试里等价于 OOM）。
+#[cfg(test)]
+pub(crate) fn new_test_identity_node_<C>() -> <C as TrConnAllocCfg>::IdentityNodeAlloc
+where
+    C: TrConnAllocCfg + Default + 'static,
+{
+    let cfg = C::default();
+    <C::IdentityNodeAlloc as crate::connection::TrSlotAlloc>::create_(
+        cfg.page_alloc(),
+        cfg.identity_node_page_size(),
+    )
+    .expect("测试用身份节点槽位应当可创建")
+}
+
 /// 测试用：造一个使用默认配置分配器的连接级 arena。
 #[cfg(test)]
 pub(crate) fn new_test_arena_<C>() -> ConnArena_<C>
