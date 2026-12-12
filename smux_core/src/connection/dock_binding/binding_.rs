@@ -330,7 +330,7 @@ where
             |_i, slot| {
                 slot.write(0u8);
             },
-            conn.core_().reg_().registry_alloc_(),
+            conn.core_().reg_().request_alloc_(),
         )
     else {
         return Result::Err(BindingError::Closed);

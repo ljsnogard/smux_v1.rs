@@ -207,6 +207,45 @@ fn record_size_(size: usize) {
     INJ_LARGE_SIZE_BUCKETS[bucket.min(63usize)].fetch_add(1usize, Ordering::Relaxed);
 }
 
+/// 清空注入分配的 size 直方图。
+///
+/// # 为什么需要它
+///
+/// 用例开头会先直测一对环缓冲（[`measure_pair_from_alloc_`]）：那**两次**注入分配
+/// 是测试脚手架自己建的环存储 + 环控制块（`RingBlock_`，184 B），不属于连接内部
+/// 分配面。直方图只用于回答「连接路径还有没有零碎小块」，因此测完探针就清零，
+/// 让白名单断言只覆盖建连 / 建流 / 拆流三个阶段。
+fn reset_injected_size_histogram_() {
+    for count in INJ_SMALL_SIZES.iter() {
+        count.store(0usize, Ordering::Relaxed);
+    }
+    for count in INJ_LARGE_SIZE_BUCKETS.iter() {
+        count.store(0usize, Ordering::Relaxed);
+    }
+}
+
+/// 断言连接路径**不再出现任何零碎小块**（issue #4 验收）。
+///
+/// # 判据
+///
+/// 连接内部的小对象都进了按寿命划分的 `BumpListAlloc` 槽位，大块走 `PageAlloc`；
+/// 因此注入侧不应再有 `<= 256 B` 的分配。白名单为空：16 / 24 / 48 / 96 / 184 B
+/// 这些基线零碎值一旦回来（通常是漏套的 `Shared` 控制块或 `RingBlock_`）立刻失败。
+///
+/// 大于 256 B 的请求只做分桶打印，不在本函数断言：页 backing 的精确尺寸由
+/// `bumplist_alloc` 的页索引区决定，不适合在用例里写死。
+fn assert_no_fragmented_small_sizes_() {
+    for (size, count) in INJ_SMALL_SIZES.iter().enumerate() {
+        let n = count.load(Ordering::Relaxed);
+        assert_eq!(
+            n, 0usize,
+            "连接路径出现了 {n} 次 {size} B 的零碎注入分配：小对象应当进槽位 \
+             （`BumpListAlloc`），大块应当走 `PageAlloc`；是不是漏套了某个 `Shared` \
+             控制块或 `RingBlock_`？"
+        );
+    }
+}
+
 /// 打印注入分配的 size 直方图：用于判断「是否还有零碎的小块分配」。
 ///
 /// - 小值（`<= 256 B`）逐个 size 打印，便于发现 `Shared` 控制块、`RingBlock_` 之类；
@@ -597,13 +636,13 @@ where
         "绑定 + 监听阶段发生了 {} 次全局分配（9 个 dock）——listener 通知或 retired 列表可能又回到了堆上",
         bind_global.allocs_
     );
-    // issue #4 R3（身份节点槽位化）后的实测：**38 次**。身份节点（`Shared<DockBinding_>`
-    // 与其 `unbind_requested_`）不再逐个小块落到注入分配器，改为 `IdentityNodeAlloc`
-    // 的 P2K 页内块；剩下的是请求通道等待节点、retired 临时列表与 per-loop bump 页。
+    // issue #4 R5（循环本地槽位化）后的实测：**25 次**。身份节点进
+    // IdentityNodeAlloc、完成源进 RequestAlloc、循环暂存改由各循环槽位承载后，
+    // 本阶段只剩请求通道等待节点与 retired 临时列表。
     assert_eq!(
-        bind_injected.allocs_, 38usize,
-        "9 个 dock（1 binding + 8 listener）实测 38 次注入分配（请求通道等待节点 + \
-         retired 临时列表 + per-loop bump 页；身份节点已进 IdentityNodeAlloc），实际 {}",
+        bind_injected.allocs_, 25usize,
+        "9 个 dock（1 binding + 8 listener）实测 25 次注入分配（请求通道等待节点 + \
+         retired 临时列表），实际 {}",
         bind_injected.allocs_
     );
     // -- 阶段 3：建 K_CHANNELS 条子流（不含数据）；逐条打印注入分配的增量。
@@ -820,6 +859,9 @@ fn measure_pair_from_alloc_() -> (Usage_, Usage_) {
 async fn alloc_count_baseline_tokio_() {
     // 先直测缓冲本身：注入 +2（两块内存），全局 +0（分配器内联，没有擦除分配）。
     let (probe_global, probe_injected) = measure_pair_from_alloc_();
+    // 探针的两笔注入分配（环存储 + `RingBlock_`）是测试脚手架，不属于连接分配面；
+    // 清掉直方图，后面的白名单断言与打印只覆盖连接本身。
+    reset_injected_size_histogram_();
     assert_eq!(
         probe_injected.allocs_, 2usize,
         "造一对环缓冲应当只向注入分配器要两次内存（Tx / Rx 各一块），实际 {} 次",
@@ -839,6 +881,7 @@ async fn alloc_count_baseline_tokio_() {
     let scope = rt.local_scope();
     let (build_global, build_injected) = scope.run_until(run_baseline_(&rt, &scope)).await;
     dump_injected_sizes_();
+    assert_no_fragmented_small_sizes_();
     // 峰值汇总：`P2K` 页大小下，页数近似 = `peak / 2048`（首页带页索引区，偏差在
     // 一两页内）。这里只打印，不设上限断言——判据是「相对基线的 1.2×」。
     println!(

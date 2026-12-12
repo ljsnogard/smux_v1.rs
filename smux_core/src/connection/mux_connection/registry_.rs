@@ -149,7 +149,7 @@ use mpmc_chan::{MpmcBuf, MpmcChan, RecvAsync, SendError, TryRecvError, TrySendEr
 
 use crate::{
     connection::{
-        ConnArena_, Dock, MpmcChanCfg_, MuxError, TrConnAllocCfg, TrSlotAlloc, new_arena_,
+        ConnArena_, Dock, MpmcChanCfg_, MuxError, TrConnAllocCfg, TrSlotAlloc,
         owner_::{
             AbortCode_, ChannelNotice, ChannelOwner_, LsnOwner_, TelegraphOwner_,
             new_listener_owner_, new_owner_, new_telegraph_owner_,
@@ -1195,6 +1195,15 @@ pub(crate) const K_LOOP_TIMER: usize = 2usize;
 /// 控制面（`main_loop`）循环。
 pub(crate) const K_LOOP_MAIN: usize = 3usize;
 
+/// `loop_local_allocs_` 的下标：解复用循环。
+pub(crate) const K_LOCAL_DEMUX: usize = 0usize;
+
+/// `loop_local_allocs_` 的下标：复用循环。
+pub(crate) const K_LOCAL_MUX: usize = 1usize;
+
+/// `loop_local_allocs_` 的下标：控制面循环。
+pub(crate) const K_LOCAL_MAIN: usize = 2usize;
+
 /// 身份表 / dock 索引 / 会话通道的注册表句柄。
 ///
 /// 参数是**分配器配置**而不是分配器实例：各槽位实例（`ConnStaticAlloc` /
@@ -1216,18 +1225,6 @@ where
     /// 正是这一点）。
     loops_: [CancelToken_<C::ConnStaticAlloc>; 4],
 
-    /// 连接级 bump arena（请求完成源 `Tcs_` 的载体）。
-    ///
-    /// **放在锁外**：arena 是纯句柄（一个指针宽），自身没有锁；`Tcs_` 的创建频率
-    /// 高于注册表写锁，放进来只会把两把锁串在一起。每个连接一个 arena，完成源
-    /// `Arc` 的 `alloc` 字段各持一份克隆保活，因此**连接关闭不需要显式收尾**。
-    arena_: ConnArena_<C>,
-
-    /// 连接内部结构分配器的**锁外克隆**：临时缓冲（`Owned<[u8], _>`）与 arena 的
-    /// 页来源都用它。取用不必等注册表锁：`AllocatorClone` 保证它与各索引结构内部
-    /// 持有的克隆等价（谁分配的块谁都能释放）。
-    alloc_: C::RegistryAlloc,
-
     /// 数据面本地表分配器的**锁外克隆**：读 / 写循环启动时取一次，用来建各自的
     /// 本地表。分配器是并发安全的纯句柄，克隆不需要任何互斥（见
     /// [`ChannelRegistry_::local_table_alloc_`] 的文档）。
@@ -1235,6 +1232,10 @@ where
     /// issue #4 起本地表与注册表索引树一样走 `PageAlloc`：树自身的 2 KiB chunk 由
     /// 容器内部管理，不外套 `BumpListAlloc`。
     table_alloc_: C::PageAlloc,
+
+    /// 页来源的**锁外克隆**：循环的大块暂存（`payload` / `scratch` / `rx_scratch`）
+    /// 直接向它要，不外套 `BumpListAlloc`（issue #4 §3）。
+    page_alloc_: C::PageAlloc,
 
     /// 连接级静态对象槽位（issue #4）：注册表根、取消令牌、`MuxCore`、
     /// `Shared<ControlStateInner_>` / `Shared<PublicChannelInner_>`、公共 ring 控制块
@@ -1245,11 +1246,9 @@ where
     identity_node_alloc_: C::IdentityNodeAlloc,
 
     /// 请求 / 事务槽位：`Tcs_`、pending ring、建流暂存与冷路径 `Vec`。
-    #[allow(dead_code, reason = "请求槽位迁移在后续提交接线")]
     request_alloc_: C::RequestAlloc,
 
     /// 三个循环各自的本地槽位（解复用 / 复用 / 控制面各一个）。
-    #[allow(dead_code, reason = "循环本地迁移在后续提交接线")]
     loop_local_allocs_: [C::LoopLocalAlloc; 3],
 }
 
@@ -1262,11 +1261,9 @@ where
             // 根对象只做一次引用计数：锁外状态与锁内的表都指向同一份。
             root_: self.root_.clone(),
             loops_: self.loops_.clone(),
-            // arena 句柄按值克隆：只增加第一页 Core 的引用计数，不复制页。
-            arena_: self.arena_.clone(),
             // 分配器句柄按值克隆：只加共享计数，不复制分配器状态。
-            alloc_: self.alloc_.clone(),
             table_alloc_: self.table_alloc_.clone(),
+            page_alloc_: self.page_alloc_.clone(),
             conn_static_alloc_: self.conn_static_alloc_.clone(),
             identity_node_alloc_: self.identity_node_alloc_.clone(),
             request_alloc_: self.request_alloc_.clone(),
@@ -1317,13 +1314,13 @@ where
     ) -> Result<
         alloc::vec::Vec<
             ((Dock, Dock), ChannelOwner_<C::IdentityNodeAlloc>),
-            C::RegistryAlloc,
+            C::RequestAlloc,
         >,
         ReserveErr_,
     > {
         let mut session = self.root_.inner_.acquire_session();
         let guard = acquire_read_(&mut session, cancel).await?;
-        let mut out = alloc::vec::Vec::new_in(self.alloc_.clone());
+        let mut out = alloc::vec::Vec::new_in(self.request_alloc_.clone());
         for (pair, binding) in guard.bindings_.iter() {
             let BindingSlot_::Channel(ctx) = binding else {
                 continue;
@@ -1348,13 +1345,13 @@ where
     ) -> Result<
         alloc::vec::Vec<
             ((Dock, Dock), ChannelOwner_<C::IdentityNodeAlloc>),
-            C::RegistryAlloc,
+            C::RequestAlloc,
         >,
         ReserveErr_,
     > {
         let mut session = self.root_.inner_.acquire_session();
         let guard = acquire_read_(&mut session, cancel).await?;
-        let mut out = alloc::vec::Vec::new_in(self.alloc_.clone());
+        let mut out = alloc::vec::Vec::new_in(self.request_alloc_.clone());
         for (pair, binding) in guard.bindings_.iter() {
             let BindingSlot_::Channel(ctx) = binding else {
                 continue;
@@ -1375,15 +1372,15 @@ where
 
     /// 取**连接级 bump arena** 的句柄（请求完成源 `Tcs_` 从这里分配）。
     pub(crate) fn arena_(&self) -> &ConnArena_<C> {
-        &self.arena_
+        &self.request_alloc_
     }
 
     /// 取**连接内部结构分配器**的锁外克隆（临时缓冲 `Owned<[u8], _>` 用）。
     ///
     /// 分配器是并发安全的纯句柄（`AllocatorClone`），且本字段构造后只读；克隆它
     /// 不需要任何互斥，因此这是同步访问器，调用方不必为了取分配器去等注册表锁。
-    pub(crate) fn registry_alloc_(&self) -> C::RegistryAlloc {
-        self.alloc_.clone()
+    pub(crate) fn request_alloc_(&self) -> C::RequestAlloc {
+        self.request_alloc_.clone()
     }
 
     /// 释放所有「两个方向都已在协议层收尾」的子流身份（`main_loop` 专用）。
@@ -1422,7 +1419,7 @@ where
         (
             alloc::vec::Vec<
                 ((Dock, Dock), ChannelOwner_<C::IdentityNodeAlloc>),
-                C::RegistryAlloc,
+                C::RequestAlloc,
             >,
             bool,
         ),
@@ -1430,7 +1427,7 @@ where
     > {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel).await?;
-        let alloc = self.alloc_.clone();
+        let alloc = self.request_alloc_.clone();
         let inner = &mut *guard;
         inner.reap_wait_close_(now_millis);
         let mut out = alloc::vec::Vec::new_in(alloc);
@@ -1551,14 +1548,8 @@ where
             )
             .expect("循环本地槽位第一页应当可分配"),
         ];
-        // 仍按旧用途取分配器（尚未迁移的分配点用）。
-        let alloc = cfg.registry_alloc();
-        let table_alloc = cfg.page_alloc();
+        let table_alloc = page_alloc.clone();
         let attach_alloc = cfg.mpmc_alloc();
-        // 连接级 bump arena：页来源取注入的结构分配器，因此完成源仍落在调用方
-        // 选定的分配器上。`new_arena_` 失败等同第一页分配失败（OOM），与注册表
-        // 其它 `expect` 的语义一致。
-        let arena_ = new_arena_::<C>(alloc.clone()).expect("连接级 arena 第一页应当可分配");
         let loops = [
             // 0：解复用（transport Rx → 各子流接收环）
             // 1：复用（各子流发送环 → transport Tx）
@@ -1588,10 +1579,6 @@ where
                 ReadAttachBuf_::<C>::new(),
                 attach_alloc,
             );
-        // 锁外的分配器句柄：根对象只借用 `alloc` 的一份克隆（`alloc` 随后会被 move
-        // 进根对象），其余三个分配器直接移到锁外字段——分配器本身并发安全，不需要
-        // 任何互斥；放进锁内只会让取分配器也变成一次等锁。
-        let alloc_ = alloc.clone();
         // 锁外共享状态与锁内的表放在**同一个根对象**里：每连接一次分配。
         ChannelRegistry_ {
             root_: Shared::new(
@@ -1619,9 +1606,8 @@ where
                 conn_static_alloc.clone(),
             ),
             loops_: loops,
-            arena_,
-            alloc_,
             table_alloc_: table_alloc,
+            page_alloc_: page_alloc,
             conn_static_alloc_: conn_static_alloc,
             identity_node_alloc_: identity_node_alloc,
             request_alloc_: request_alloc,
@@ -1638,6 +1624,16 @@ where
     /// 取身份节点槽位的一个句柄（子流 / telegraph 环控制块也用它）。
     pub(crate) fn identity_node_alloc_(&self) -> C::IdentityNodeAlloc {
         self.identity_node_alloc_.clone()
+    }
+
+    /// 取页来源的一个句柄（循环的大块暂存直接用它，不外套 `BumpListAlloc`）。
+    pub(crate) fn page_alloc_(&self) -> C::PageAlloc {
+        self.page_alloc_.clone()
+    }
+
+    /// 取某个循环的本地槽位（`0` = 解复用、`1` = 复用、`2` = 控制面）。
+    pub(crate) fn loop_local_alloc_(&self, idx: usize) -> C::LoopLocalAlloc {
+        self.loop_local_allocs_[idx].clone()
     }
 
     /// 提示**计时循环**「期限表可能变了」，请醒来重算。
@@ -1933,7 +1929,7 @@ where
             let state = new_owner_(self.identity_node_alloc_.clone());
             // 建流期 message ring：每个 pending channel 一对（设计稿 §5.10）。
             // 冷路径；容量 / 分配失败与连接建立同级（Q15 的口径）。
-            let (msg_app, msg_main) = new_pending_msg_(msg_cap, self.alloc_.clone())
+            let (msg_app, msg_main) = new_pending_msg_(msg_cap, self.request_alloc_.clone())
                 .expect("pending message ring: 容量 / 分配失败与连接建立同级");
             // 两个时钟立刻用「现在」打点：连接的 epoch 可能远早于本条子流的诞生，
             // 从 0 起算会让它第一条扫描就被判空闲超时。
@@ -2181,18 +2177,18 @@ where
     pub(crate) async fn reap_retired_<K: TrCancellationToken>(
         &self,
         cancel: K,
-    ) -> Result<alloc::vec::Vec<(Dock, Dock), C::RegistryAlloc>, ReserveErr_> {
+    ) -> Result<alloc::vec::Vec<(Dock, Dock), C::RequestAlloc>, ReserveErr_> {
         let mut session = self.root_.inner_.acquire_session();
         let mut guard = acquire_write_(&mut session, cancel.child_token()).await?;
-        let alloc = self.alloc_.clone();
+        let alloc = self.request_alloc_.clone();
         let inner = &mut *guard;
-        let mut retired_listeners: alloc::vec::Vec<Dock, C::RegistryAlloc> =
+        let mut retired_listeners: alloc::vec::Vec<Dock, C::RequestAlloc> =
             alloc::vec::Vec::new_in(alloc.clone());
-        let mut retired_telegraphs: alloc::vec::Vec<Dock, C::RegistryAlloc> =
+        let mut retired_telegraphs: alloc::vec::Vec<Dock, C::RequestAlloc> =
             alloc::vec::Vec::new_in(alloc.clone());
-        let mut retired_unreserve: alloc::vec::Vec<(Dock, Dock), C::RegistryAlloc> =
+        let mut retired_unreserve: alloc::vec::Vec<(Dock, Dock), C::RequestAlloc> =
             alloc::vec::Vec::new_in(alloc.clone());
-        let mut retired_reject: alloc::vec::Vec<(Dock, Dock), C::RegistryAlloc> =
+        let mut retired_reject: alloc::vec::Vec<(Dock, Dock), C::RequestAlloc> =
             alloc::vec::Vec::new_in(alloc.clone());
         for (key, binding) in inner.bindings_.iter() {
             match binding {
@@ -2227,7 +2223,7 @@ where
             inner.bindings_.remove(telegraph_key_(local_dock));
             inner.settle_pending_return_(local_dock);
         }
-        let mut unbind_docks: alloc::vec::Vec<Dock, C::RegistryAlloc> =
+        let mut unbind_docks: alloc::vec::Vec<Dock, C::RequestAlloc> =
             alloc::vec::Vec::new_in(alloc);
         for (dock, ctx) in inner.docks_.iter() {
             if ctx
