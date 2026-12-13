@@ -944,7 +944,7 @@ fn write_report_md_(
         args.active, args.passive, args.rounds, args.warmup, args.streams, args.bytes, args.sample_ms
     ));
     text.push_str(
-        "| peer | rounds | rss0 | rssN | peak | slope | growth | hwm+ | live+ | 结论 |\n",
+        "| peer | rounds | rss0 | rssN | peak | slope | growth | hwm+ | live+ | 逐轮诊断 |\n",
     );
     text.push_str("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n");
     for (label, series, analysis) in [
@@ -979,7 +979,17 @@ fn write_report_md_(
          - `slope` 是 warmup 之后 RSS 对时间的线性回归（MiB/min）；\n\
          - `growth` / `hwm+` / `live+` 是 warmup 之后首末点之差；\n\
          - 出现零碎增长不一定是泄漏：glibc 会保留 free chunk，`BumpListAlloc` 按设计保留页；\
-         判据要的是**不随轮次线性增长**。\n",
+         判据要的是**不随轮次线性增长**；\n\
+         - 表中「逐轮诊断」默认不判失败（只有 `--strict-series` 才计入失败）；最终通过与否\
+         看 settle 判据与编排器退出码。\n",
     );
+    text.push_str(&format!(
+        "\n## 最终结论\n\n{}\n",
+        if failures.is_empty() {
+            "通过（settle 判据、循环退出计数与槽位基线门禁全部满足）"
+        } else {
+            "未通过（见上方「失败原因」）"
+        }
+    ));
     fs::write(path, text).map_err(|e| format!("写 {} 失败：{e}", path.display()))
 }
