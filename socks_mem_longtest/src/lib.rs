@@ -29,6 +29,8 @@ mod mem;
 mod soak;
 
 #[cfg(test)]
+mod probe_bump;
+#[cfg(test)]
 mod probe_mm;
 
 #[cfg(feature = "rt-compio")]

@@ -46,18 +46,22 @@ just pair tokio smol
   `settle RSS − 首轮 RSS`；默认阈值是「已知泄漏 20 KiB/连接 + 3 MiB 噪声」。
 - 出现真实泄漏时，settle 后仍高；`--strict-series` 可把逐轮判据也当失败（排障用）。
 
-## 已知上游问题（重要）
+## 已知残留（重要）
 
-`mm_ptr::Shared`（当前 checkout `9709b9e`）在最后一个强引用释放时，`SharedInner`
-里保存的**分配器句柄没有被析构**（`try_release_` 只 clone 一份用于 deallocate，随后
-丢掉 clone，但没有 drop 原字段）。后果：凡是用 `BumpListAlloc` 作 `Shared` 分配器
-的槽位，其首页会一直活着；连接 churn 下**每个连接约 3 个槽位首页（≈16 KiB）**不释放。
+`mm_ptr::Shared` 的分配器句柄泄漏已在上游 `06af41f` 修复：`try_release_` 现在把
+`SharedInner.alloc_` 按值移出、归还控制块后显式 `drop`。`probe_mm` 已取消
+`#[ignore]`，`just test` 现在会守住这个回归。
 
-- 最小复现：`just probe-mm`（预期失败；断言「释放后句柄计数回 0」）。
-- 因此编排器有 `--expected-leak-kib-per-conn`（默认 20）把这部分从 settle 阈值里
-  扣除；**上游修好后应设为 0**，并删除 `probe_mm` 的 `#[ignore]`。
-- 这也是为什么 `settle` 不能把 RSS 拉回首轮：不是 smux 的连接泄漏，而是 allocator
-  句柄泄漏。
+但**长测仍显示每连接约 16–30 KiB 的残留**：`just probe-bump` 证明
+`BumpListAlloc` 在最后一个句柄 drop 时会归还首页；heaptrack 仍把三笔
+`315.36K / 60 calls` 的槽位首页记为未释放，并同时列出
+`demux_loop_async_` / `mux_loop_async_` 的任务分配。也就是说，**剩下的不是
+allocator 句柄泄漏，而是连接 teardown 后仍有 `Shared` / 循环任务被持有**（待单独
+定位）。因此：
+
+- 编排器默认 `--expected-leak-kib-per-conn 0`，长测会如实失败；
+- `just soak-short` 暂时显式传 20 KiB/连接，保持短跑可用来观察其他回归；
+- 定位并修好残留后，删掉这个参数。
 
 ## 局限
 

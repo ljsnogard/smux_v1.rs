@@ -63,7 +63,7 @@ impl Default for Args {
             tag: String::new(),
             analysis: cfg,
             max_settle_growth_mib: 3.0,
-            expected_leak_kib_per_conn: 20.0,
+            expected_leak_kib_per_conn: 0.0,
             strict_series: false,
         }
     }
@@ -255,7 +255,7 @@ socks_mem_longtest 编排器
   --settle <s>                收尾后继续驱动运行时秒数（默认 35）
   --max-settle-growth-mib <f> settle 后 RSS 相对首轮的增量阈值（默认 3.0）
   --expected-leak-kib-per-conn <f>
-                              已知上游泄漏（默认 20 KiB/连接：mm_ptr 每个 Shared 漏一份
+                              已知残留（默认 0；mm_ptr 已修：mm_ptr 每个 Shared 漏一份
                               分配器句柄，导致每个槽位首页不释放）；修好后设 0
   --strict-series             同时按逐轮序列判据失败（默认只看 settle）
   --bin-dir <dir>             peer 二进制目录（默认 target/debug）

@@ -78,7 +78,6 @@ mod tests_ {
     /// - Assertion: the count returns to 0; 1 means `SharedInner.alloc_` was never
     ///   destructed.
     #[test]
-    #[ignore = "已知上游 mm_ptr::Shared 释放时不析构控制块里的分配器句柄；用 `cargo test -- --ignored` 复现"]
     fn shared_releases_stored_allocator_handle_() {
         let (alloc, live) = HandleAlloc_::new_();
         // `Shared::new` 把 `alloc` 移进控制块；此时只应有一份句柄。

@@ -31,6 +31,10 @@ buffex_smol_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", opt
 # 仅用于读取 glibc 的 `mallinfo2()`（live heap 交叉校验）；非 glibc 平台该字段为 0。
 libc = "0.2"
 
+[dev-dependencies]
+# 仅测试：直接验证 BumpListAlloc 最后一页 / 首页是否归还。
+bumplist_alloc = { git = "https://github.com/ljsnogard/bumplist_alloc.rs.git" }
+
 [features]
 default = ["rt-compio"]
 rt-tokio = ["dep:tokio", "dep:buffex_tokio_adapt", "smux_v1_sock_demo/rt-tokio", "smux_core/test-loop-probe"]
