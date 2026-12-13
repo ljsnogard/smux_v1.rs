@@ -79,6 +79,7 @@
 
 | 文档 | 状态 | 一句话 |
 | --- | --- | --- |
+| `handoff-20261213-1140.md` | **现行（交接提示词）** | 长测 residual（每连接 16–30 KiB）的下一步：循环退出诊断、bumplist stats 接入、清理 20 KiB 临时扣除；含下一会话可直接复制的提示词 |
 | `mem-longtest-20261213-0906.md` | **现行（新增 `socks_mem_longtest`）** | 基于 socks_demo `run_phase` 的长跑内存测试：RSS/PSS/HWM/live heap + settle 判据；发现 `mm_ptr::Shared` 漏分配器句柄（每连接 ≈16 KiB），并给出 `bumplist_alloc` stats API 建议 |
 | `conn-alloc-20261213-0659.md` | **现行（issue #4 已实施）** | 分支 `refactor/conn-alloc` @ `73ce320`：七个用途分配器收敛为「一个 PageAlloc 页来源 + 五个按寿命划分的 BumpListAlloc 槽位」；含 R1–R5 + S6 的逐轮 alloc_count 实测（注入 288→125、零碎 size 清零、峰值 1.017×）与验证矩阵 |
 | `code-qual-20261207-1900.md` | **现行（rustqual 重构批次；持续进行）** | 分支 `refactor/code-qual` @ `634bc22`：质量分 62.0%→67.6%、findings 374→323、Coupling 100%、SRP module 11→3、DRY duplicate 6→0；含 33 个提交的维度分组、11 次 `just all` 结果与剩余 backlog |
