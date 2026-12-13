@@ -16,8 +16,11 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::{
     cli::{Parsed, SoakOpts, parse_env_args},
-    mem::MemSnap,
-    soak::{dials_this_round_, params_of_, print_final_, print_mem_line_, print_settle_},
+    mem::{MemSnap, trim_heap_},
+    soak::{
+        dials_this_round_, params_of_, print_final_, print_mem_line_, print_probe_final_,
+        print_probe_line_, print_settle_, print_slot_line_,
+    },
 };
 
 /// 二进制入口。
@@ -68,7 +71,7 @@ async fn run_soak_(
         } else {
             listener.accept().await?.0
         };
-        let report = run_conn_(rt, scope, stream, dial, &params).await?;
+        let report = run_conn_(rt, scope, stream, dial, &params, round).await?;
         let mem = MemSnap::read_self();
         sent_bytes = sent_bytes.saturating_add(report.sent_bytes);
         recv_bytes = recv_bytes.saturating_add(report.recv_bytes);
@@ -81,6 +84,7 @@ async fn run_soak_(
             report.recv_bytes,
             report.failed_channels,
         );
+        print_probe_line_(round);
     }
     print_final_(opts.rounds, failures, sent_bytes, recv_bytes);
     if opts.settle_secs > 0u64 {
@@ -88,14 +92,10 @@ async fn run_soak_(
         scope
             .run_until(tokio::time::sleep(Duration::from_secs(opts.settle_secs)))
             .await;
+        trim_heap_();
         print_settle_(MemSnap::read_self());
     }
-    std::eprintln!(
-        "probe core_drops={} close_timeout_hits={} timer_exits={:?}",
-        smux_core::connection::loop_probe_::core_drops_(),
-        smux_core::connection::loop_probe_::close_timeout_hits_(),
-        smux_core::connection::loop_probe_::timer_exits_(),
-    );
+    print_probe_final_();
     if failures > 0u64 {
         return Err(format!("{failures} 条子流失败").into());
     }
@@ -109,6 +109,7 @@ async fn run_conn_(
     stream: TcpStream,
     initiate: bool,
     params: &PhaseParams,
+    round: usize,
 ) -> Result<PhaseReport, Box<dyn std::error::Error>> {
     stream.set_nodelay(true)?;
     scope
@@ -122,8 +123,12 @@ async fn run_conn_(
             // 把长测拖成每轮秒级。连接 `drop` 后进入「等待关闭」，由计时循环在
             // `max_channel_timeout`（默认 30 s）内收尾；测试用末尾的 settle 等待
             // 这段尾巴排空（见 `print_settle_`）。
+            // 记录 teardown 前的槽位快照：连接在这里还没 drop，槽位里只剩连接级
+            // 对象；跨轮比较 live_bytes 即可判断是否有子流 / Tcs 残留。
+            let slots = conn.slot_stats();
             drop(conn);
             drain_scope(scope, K_DRAIN_TICKS).await;
+            print_slot_line_(round, slots);
             Ok(report)
         })
         .await

@@ -16,6 +16,8 @@ mod core_;
 mod registry_;
 
 pub use conn_::{BindError, MuxConnection};
+#[cfg(feature = "bump-stats")]
+pub use registry_::SlotStats;
 pub(crate) use registry_::{
     ChannelRegistry_, K_CLOSE_NONE, K_CLOSE_TIMEOUT, K_LOCAL_DEMUX, K_LOCAL_MAIN, K_LOCAL_MUX,
     ReadOutgoingErr_, ReserveErr_,

@@ -312,6 +312,16 @@ where
         conn::loop_probe_::demux_ticks_()
     }
 
+    /// **诊断专用**：四个连接槽位的 `BumpListAlloc` 统计快照。
+    ///
+    /// 只在 `bump-stats` 特性下存在；`stats()` 是 O(1) 的 `Relaxed` 原子读。
+    /// 连接存活期间槽位里本来就有连接级对象，因此 `live_bytes` 不为 0；把它与
+    /// **每轮 teardown 前的基线**比较，才能区分「稳定复用」与「逐轮泄漏」。
+    #[cfg(feature = "bump-stats")]
+    pub fn slot_stats(&self) -> crate::connection::SlotStats {
+        self.core_().reg_().slot_stats_()
+    }
+
     /// 演员核心（crate 内部句柄与两个循环都经它访问共享状态）。
     pub(crate) fn core_(&self) -> &MuxCore<C> {
         &self.core_

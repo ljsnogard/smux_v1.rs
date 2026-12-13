@@ -144,6 +144,8 @@ use atomic_sync::{
     mutex::preemptive::SpinningMutexOwned,
     rwlock::cooperative_arena::CooperativeRwLockOwned,
 };
+#[cfg(feature = "bump-stats")]
+use bumplist_alloc::{BumpListStats, TrBumpListAlloc};
 use mm_ptr::Shared;
 use mpmc_chan::{MpmcBuf, MpmcChan, RecvAsync, SendError, TryRecvError, TrySendError};
 
@@ -1204,6 +1206,33 @@ pub(crate) const K_LOCAL_MUX: usize = 1usize;
 /// `loop_local_allocs_` 的下标：控制面循环。
 pub(crate) const K_LOCAL_MAIN: usize = 2usize;
 
+/// 连接四个 `BumpListAlloc` 槽位的统计快照。
+///
+/// 只在 `bump-stats` 特性下存在，由 [`MuxConnection::slot_stats`](super::MuxConnection::slot_stats)
+/// 返回。字段口径与 `bumplist_alloc::BumpListStats` 一致：
+///
+/// - `pages` 包含永远保留的第一页，因此空槽位基线是 1；
+/// - `live_bytes` 是通过该槽位分配、尚未释放的 `Layout::size()` 之和；
+/// - `peak_bytes` 是历史峰值；`allocations` / `deallocations` 是成功分配 / 释放次数。
+///
+/// 连接存活期间，槽位里本来就有连接级对象（注册表根、取消令牌、`MuxCore` 等），
+/// 因此 `live_bytes` 不会为 0；判断是否泄漏要对比**每轮 teardown 前的基线**。
+#[cfg(feature = "bump-stats")]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SlotStats {
+    /// 连接级静态槽位（`ConnStaticAlloc`）。
+    pub conn_static: BumpListStats,
+
+    /// 身份节点槽位（`IdentityNodeAlloc`）。
+    pub identity_node: BumpListStats,
+
+    /// 请求 / 事务槽位（`RequestAlloc`）。
+    pub request: BumpListStats,
+
+    /// 三个循环本地槽位（解复用 / 复用 / 控制面）。
+    pub loop_local: [BumpListStats; 3],
+}
+
 /// 身份表 / dock 索引 / 会话通道的注册表句柄。
 ///
 /// 参数是**分配器配置**而不是分配器实例：各槽位实例（`ConnStaticAlloc` /
@@ -1257,6 +1286,8 @@ where
     C: TrConnAllocCfg + 'static,
 {
     fn clone(&self) -> Self {
+        #[cfg(feature = "test-loop-probe")]
+        crate::connection::loop_probe_::registry_clone_();
         ChannelRegistry_ {
             // 根对象只做一次引用计数：锁外状态与锁内的表都指向同一份。
             root_: self.root_.clone(),
@@ -1270,6 +1301,21 @@ where
             loop_local_allocs_: self.loop_local_allocs_.clone(),
             // 邮箱按值克隆：生产端共享同一条队列，消费端因此有**多个** drain 者。
         }
+    }
+}
+
+/// 诊断：`ChannelRegistry_` 的 clone / drop 平衡。
+///
+/// 只在 `test-loop-probe` 下存在。注册表持有全部槽位分配器句柄，只要还有一份
+/// clone 存活，槽位首页就不会归还；`registry_drops_` 与 `core_drops_` 的差值可以
+/// 直接回答「连接收尾后注册表是否还被人拿着」。
+#[cfg(feature = "test-loop-probe")]
+impl<C> Drop for ChannelRegistry_<C>
+where
+    C: TrConnAllocCfg + 'static,
+{
+    fn drop(&mut self) {
+        crate::connection::loop_probe_::registry_drop_();
     }
 }
 
@@ -1290,6 +1336,24 @@ impl<C> ChannelRegistry_<C>
 where
     C: TrConnAllocCfg + 'static,
 {
+    /// 四个槽位的统计快照；仅 `bump-stats` 特性下存在。
+    ///
+    /// 读取是 O(1) 的 `Relaxed` 原子读，不加锁、不分配。各槽位来自不同时刻，不是
+    /// 一致快照（见 [`SlotStats`]）。
+    #[cfg(feature = "bump-stats")]
+    pub(crate) fn slot_stats_(&self) -> SlotStats {
+        SlotStats {
+            conn_static: self.conn_static_alloc_.stats(),
+            identity_node: self.identity_node_alloc_.stats(),
+            request: self.request_alloc_.stats(),
+            loop_local: [
+                self.loop_local_allocs_[K_LOCAL_DEMUX].stats(),
+                self.loop_local_allocs_[K_LOCAL_MUX].stats(),
+                self.loop_local_allocs_[K_LOCAL_MAIN].stats(),
+            ],
+        }
+    }
+
     /// 取**数据面本地表**的分配器（读 / 写循环按需为本地表分配）。
     ///
     /// # 为什么是同步的

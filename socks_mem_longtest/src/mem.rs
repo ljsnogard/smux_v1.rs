@@ -125,6 +125,20 @@ fn glibc_heap_() -> (u64, u64) {
     }
 }
 
+/// 把 glibc 的空闲页归还给内核（仅 Linux/glibc；其它平台为空操作）。
+///
+/// 长测的 settle 判据看 RSS：glibc 在大量 alloc/free 后可能把空闲页留在 arena 里，
+/// 使 RSS 高于仍存活对象。`malloc_trim(0)` 只整理 malloc arena 的空闲页，不改变任何
+/// 活对象；settle 后调用它，RSS 才反映**真实仍需占用**的字节。
+pub fn trim_heap_() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` 是 glibc 的堆整理入口，不需要指针参数；它只释放
+    // malloc 的空闲页，不触碰任何活对象。
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 #[cfg(test)]
 mod tests_ {
     use super::*;

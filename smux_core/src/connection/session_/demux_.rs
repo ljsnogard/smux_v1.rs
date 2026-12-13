@@ -51,6 +51,10 @@ pub(crate) async fn demux_loop_async_<C, K>(
     //
     // 本地表分配器是并发安全的纯句柄（`AllocatorClone`），取它**不需要**等注册表锁：
     // 整个循环启动阶段只克隆一次，各结构各拿一份。
+    //
+    // `_exit_probe` 声明在其它守卫之前，最后析构：退出计数代表整条收尾路径走完。
+    #[cfg(feature = "test-loop-probe")]
+    let _exit_probe = conn::loop_probe_::LoopExitGuard_::demux_();
     let table_alloc = shared.reg_.local_table_alloc_();
     let mut table: DemuxLocalGuard_<'_, C> = DemuxLocalGuard_ {
         table: conn::dock_index_::DockBPlusTree_::new_in(table_alloc.clone())

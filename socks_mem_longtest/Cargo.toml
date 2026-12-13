@@ -37,9 +37,9 @@ bumplist_alloc = { git = "https://github.com/ljsnogard/bumplist_alloc.rs.git" }
 
 [features]
 default = ["rt-compio"]
-rt-tokio = ["dep:tokio", "dep:buffex_tokio_adapt", "smux_v1_sock_demo/rt-tokio", "smux_core/test-loop-probe"]
-rt-compio = ["dep:compio", "dep:buffex_compio_adapt", "smux_v1_sock_demo/rt-compio", "smux_core/test-loop-probe"]
-rt-smol = ["dep:smol", "dep:buffex_smol_adapt", "smux_v1_sock_demo/rt-smol", "smux_core/test-loop-probe"]
+rt-tokio = ["dep:tokio", "dep:buffex_tokio_adapt", "smux_v1_sock_demo/rt-tokio", "smux_core/test-loop-probe", "smux_core/bump-stats"]
+rt-compio = ["dep:compio", "dep:buffex_compio_adapt", "smux_v1_sock_demo/rt-compio", "smux_core/test-loop-probe", "smux_core/bump-stats"]
+rt-smol = ["dep:smol", "dep:buffex_smol_adapt", "smux_v1_sock_demo/rt-smol", "smux_core/test-loop-probe", "smux_core/bump-stats"]
 
 [lints.cargo]
 non_kebab_case_bins = "allow"

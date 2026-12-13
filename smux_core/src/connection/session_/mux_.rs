@@ -120,6 +120,12 @@ pub(crate) async fn mux_loop_async_<C, K>(
     //
     // 守卫在作用域**最后**析构，因此"封口"晚于本循环自己那些表 / 事件队列的关闭，
     // 不会与它们的唤醒语义打架。
+    //
+    // `_exit_probe` 必须声明在其它守卫之前：本地变量按**逆序**析构，它最后 drop，
+    // 因此退出计数晚于封口与表收尾，代表"这个循环真的结束了"。
+    #[cfg(feature = "test-loop-probe")]
+    let _exit_probe = conn::loop_probe_::LoopExitGuard_::mux_();
+
     let mut tx_stage = tx_stage;
 
     // 传输写半边的收尾守卫（见 `TxSealGuard_` 的类型文档）。

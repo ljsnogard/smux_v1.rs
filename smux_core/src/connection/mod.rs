@@ -151,6 +151,8 @@ pub use dock_binding::{BindingError, DockBinding};
 pub use crate::protocol_::{Dock, FrameKind, MuxError};
 pub use frame_::{FieldId, FrameHeader, flags};
 pub use mux_connection::{BindError, MuxConnection};
+#[cfg(feature = "bump-stats")]
+pub use mux_connection::SlotStats;
 pub use ring_::{
     BufferedChannel, BufferedRx, BufferedTx, MuxChanBuff_, MuxChanBuffOwnedBy, RingBuildErr,
     new_buffered_channel, new_buffered_channel_with,

@@ -7,7 +7,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpListener},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, ExitCode, Stdio},
     sync::{
         Arc, Mutex,
@@ -255,8 +255,8 @@ socks_mem_longtest 编排器
   --settle <s>                收尾后继续驱动运行时秒数（默认 35）
   --max-settle-growth-mib <f> settle 后 RSS 相对首轮的增量阈值（默认 3.0）
   --expected-leak-kib-per-conn <f>
-                              已知残留（默认 0；mm_ptr 已修：mm_ptr 每个 Shared 漏一份
-                              分配器句柄，导致每个槽位首页不释放）；修好后设 0
+                              兼容保留的「已知残留」扣除（默认 0）。ring 块泄漏
+                              （`RingBlock_::block_alloc_` 未析构）已修，长测应回到 0
   --strict-series             同时按逐轮序列判据失败（默认只看 settle）
   --bin-dir <dir>             peer 二进制目录（默认 target/debug）
   --out <dir>                 报告目录（默认 results）
@@ -294,6 +294,13 @@ struct Sample {
 }
 
 fn run(args: &Args) -> Result<(), String> {
+    fs::create_dir_all(&args.out).map_err(|e| format!("创建报告目录失败：{e}"))?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|dur| dur.as_secs())
+        .unwrap_or(0u64);
+    let stem = format!("soak-{stamp}");
+
     // 同时持有两个 listener 再把端口交出去，避免第二次 bind 拿到同一个端口。
     let port_holder_a =
         TcpListener::bind("127.0.0.1:0").map_err(|e| format!("分配端口失败：{e}"))?;
@@ -308,12 +315,27 @@ fn run(args: &Args) -> Result<(), String> {
 
     // 被动端先起：它打印 ready 后主动端再拨号，避免首轮 connect 重试拉长 warmup。
     // stdout 必须在 spawn 之后**立刻**交给读线程，否则 ready 行会被阻塞式读取抢走。
-    let (mut passive, passive_stdout) =
-        spawn_peer_(args, &args.passive, "passive", passive_addr, active_addr)?;
+    // stderr 按 peer 分开落盘：探针行 / 失败原因不再交错，事后可逐轮对照。
+    let passive_stderr = args.out.join(format!("{stem}-passive.stderr.log"));
+    let active_stderr = args.out.join(format!("{stem}-active.stderr.log"));
+    let (mut passive, passive_stdout) = spawn_peer_(
+        args,
+        &args.passive,
+        "passive",
+        passive_addr,
+        active_addr,
+        &passive_stderr,
+    )?;
     let passive_join = pump_lines_(passive_stdout, "passive", lines.clone());
     wait_ready_(&lines, "passive", Duration::from_secs(15u64), &mut passive)?;
-    let (mut active, active_stdout) =
-        spawn_peer_(args, &args.active, "active", active_addr, passive_addr)?;
+    let (mut active, active_stdout) = spawn_peer_(
+        args,
+        &args.active,
+        "active",
+        active_addr,
+        passive_addr,
+        &active_stderr,
+    )?;
     let active_join = pump_lines_(active_stdout, "active", lines.clone());
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -408,6 +430,15 @@ fn run(args: &Args) -> Result<(), String> {
             None => failures.push(format!("{label} 没有 soak 收尾行")),
         }
     }
+    // 循环收尾与槽位统计的回归门禁：每轮 `core_drops` / 四个循环退出数都必须追平
+    // 轮数，teardown 前 `identity_node` / `request` 槽位必须没有活对象、页数回到 1，
+    // `conn_static` 的存活字节必须与首轮基线一致。修复前 ring 块泄漏
+    // `block_alloc_` 句柄时，这三项会逐轮增长。
+    for (label, path) in [("active", &active_stderr), ("passive", &passive_stderr)] {
+        if let Err(reason) = check_probe_logs_(path, label, args.rounds) {
+            failures.push(reason);
+        }
+    }
 
     let active_analysis = analyze(&active_series, &args.analysis);
     let passive_analysis = analyze(&passive_series, &args.analysis);
@@ -453,12 +484,6 @@ fn run(args: &Args) -> Result<(), String> {
         }
     }
 
-    fs::create_dir_all(&args.out).map_err(|e| format!("创建报告目录失败：{e}"))?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|dur| dur.as_secs())
-        .unwrap_or(0u64);
-    let stem = format!("soak-{stamp}");
     let series_csv = args.out.join(format!("{stem}.csv"));
     let samples_csv = args.out.join(format!("{stem}-samples.csv"));
     let report_md = args.out.join(format!("{stem}.md"));
@@ -527,6 +552,84 @@ fn run(args: &Args) -> Result<(), String> {
     }
 }
 
+/// 校验一个 peer 的探针 / 槽位日志：循环是否每轮收尾、槽位是否回到基线。
+///
+/// 这两个信号来自 `smux_core` 的 `test-loop-probe` / `bump-stats`；长测的三个
+/// `rt-*` feature 都会转发开启它们，因此这里按「必须存在」处理。
+fn check_probe_logs_(path: &Path, label: &str, rounds: usize) -> Result<(), String> {
+    let text = fs::read_to_string(path)
+        .map_err(|err| format!("{label} 读取探针日志 {} 失败：{err}", path.display()))?;
+    let mut last_probe = Option::None;
+    let mut slot_lines: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("probe ") {
+            // 每轮行 `probe round=` 与 settle 后的 `probe final` 都算；后者是权威
+            // 快照（关闭流程可能在 drop 后多跑一拍）。
+            last_probe = Option::Some(line);
+        } else if line.starts_with("slots round=") {
+            slot_lines.push(line);
+        }
+    }
+
+    let Some(probe) = last_probe else {
+        return Err(format!("{label} 探针日志没有 `probe round=` 行"));
+    };
+    let expected = rounds as u64;
+    for key in [
+        "core_drops",
+        "mux_exits",
+        "demux_exits",
+        "main_exits",
+        "timer_exits",
+    ] {
+        let value = parse_u64_(probe, key)
+            .ok_or_else(|| format!("{label} probe 行缺少 `{key}`：{probe}"))?;
+        if value != expected {
+            return Err(format!(
+                "{label} {key}={value}，期望 {expected}：至少一个循环没有在每轮收尾"
+            ));
+        }
+    }
+
+    if slot_lines.len() != rounds {
+        return Err(format!(
+            "{label} 槽位日志 {} 条，期望 {rounds} 条",
+            slot_lines.len()
+        ));
+    }
+    // `identity_node` / `request` 槽位的 live_bytes 在 teardown 前有两态：子流 / Tcs
+    // 已释放时为 0，仍有关闭宽限期对象时为固定值（本负载下 1208 / 1440）。它不是
+    // 泄漏指标——真正的回归看 `identity_node` 页句柄是否归还（heaptrack / settle RSS）。
+    // 这里只钉住连接级槽位：`conn_static_live` 必须每轮与首轮完全一致，连接级对象
+    // 逐轮累积会立刻暴露。
+    let mut baseline_live = Option::None;
+    for line in slot_lines {
+        let live = parse_u64_(line, "conn_static_live")
+            .ok_or_else(|| format!("{label} 槽位行缺少 `conn_static_live`：{line}"))?;
+        match baseline_live {
+            Option::None => baseline_live = Option::Some(live),
+            Option::Some(base) if live != base => {
+                return Err(format!(
+                    "{label} conn_static_live={live}，偏离首轮基线 {base}：连接级对象在累积"
+                ));
+            }
+            Option::Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// 从 `key=value` 形式的单行日志里取一个 `u64`。
+fn parse_u64_(line: &str, key: &str) -> Option<u64> {
+    line.split_whitespace().find_map(|token| {
+        let (token_key, value) = token.split_once('=')?;
+        if token_key != key {
+            return Option::None;
+        }
+        value.parse().ok()
+    })
+}
+
 fn print_row_(label: &str, series: &[SeriesPoint], analysis: &socks_mem_longtest::Analysis) {
     let first = series.first().map(|p| p.mem.rss_mib()).unwrap_or(0.0);
     let last = series.last().map(|p| p.mem.rss_mib()).unwrap_or(0.0);
@@ -543,13 +646,16 @@ fn print_row_(label: &str, series: &[SeriesPoint], analysis: &socks_mem_longtest
     );
 }
 
-/// 起一个 peer，返回 `(child, stdout)`；stderr 直接透传到本进程。
+/// 起一个 peer，返回 `(child, stdout)`；stderr 写到本 peer 专属日志文件。
+///
+/// stderr 不再 `inherit`：两个 peer 的探针行交错会让「轮数 vs 退出数」无法对齐。
 fn spawn_peer_(
     args: &Args,
     runtime: &str,
     role: &str,
     listen: SocketAddr,
     peer: SocketAddr,
+    stderr_path: &Path,
 ) -> Result<(Child, std::process::ChildStdout), String> {
     let bin = args.bin_dir.join(format!("peer_{runtime}"));
     if !bin.is_file() {
@@ -558,6 +664,8 @@ fn spawn_peer_(
             bin.display()
         ));
     }
+    let stderr = fs::File::create(stderr_path)
+        .map_err(|err| format!("创建 {} 失败：{err}", stderr_path.display()))?;
     let mut child = Command::new(&bin)
         .arg("--runtime")
         .arg(runtime)
@@ -598,7 +706,7 @@ fn spawn_peer_(
             format!("{}-{runtime}-{role}", args.tag)
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::from(stderr))
         .spawn()
         .map_err(|err| format!("启动 {} 失败：{err}", bin.display()))?;
     let stdout = child

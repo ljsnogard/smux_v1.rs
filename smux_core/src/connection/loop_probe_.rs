@@ -79,6 +79,21 @@ std::thread_local! {
 
     /// `MuxCore::drop` 里「首次进入等待关闭」成功的次数。
     static CORE_ENTERED_CLOSE: Cell<u64> = const { Cell::new(0) };
+
+    /// 复用循环退出次数。
+    static MUX_EXITS: Cell<u64> = const { Cell::new(0) };
+
+    /// 解复用循环退出次数。
+    static DEMUX_EXITS: Cell<u64> = const { Cell::new(0) };
+
+    /// 控制面循环退出次数。
+    static MAIN_EXITS: Cell<u64> = const { Cell::new(0) };
+
+    /// `ChannelRegistry_` 的 clone 次数。
+    static REGISTRY_CLONES: Cell<u64> = const { Cell::new(0) };
+
+    /// `ChannelRegistry_` 的 drop 次数。
+    static REGISTRY_DROPS: Cell<u64> = const { Cell::new(0) };
 }
 
 /// 解复用循环记一次活动（由 `session_::demux_loop_async_` 在每轮开头调用）。
@@ -87,7 +102,7 @@ pub(crate) fn demux_tick_() {
 }
 
 /// 读解复用环计数（**不清零**，便于反复采样同一段区间）。
-pub(crate) fn demux_ticks_() -> u64 {
+pub fn demux_ticks_() -> u64 {
     DEMUX_TICKS.with(Cell::get)
 }
 
@@ -169,6 +184,97 @@ pub(crate) fn note_core_entered_close_() {
 /// 读「核心首次进入等待关闭」计数。
 pub fn core_entered_close_() -> u64 {
     CORE_ENTERED_CLOSE.with(Cell::get)
+}
+
+/// 读复用循环退出计数。
+pub fn mux_exits_() -> u64 {
+    MUX_EXITS.with(Cell::get)
+}
+
+/// 读解复用循环退出计数。
+pub fn demux_exits_() -> u64 {
+    DEMUX_EXITS.with(Cell::get)
+}
+
+/// 读控制面循环退出计数。
+pub fn main_exits_() -> u64 {
+    MAIN_EXITS.with(Cell::get)
+}
+
+/// 记一次 `ChannelRegistry_::clone`。
+pub(crate) fn registry_clone_() {
+    let _ = REGISTRY_CLONES.try_with(|c| c.set(c.get().wrapping_add(1)));
+}
+
+/// 读 `ChannelRegistry_` 的 clone 次数。
+pub fn registry_clones_() -> u64 {
+    REGISTRY_CLONES.with(Cell::get)
+}
+
+/// 记一次 `ChannelRegistry_` 析构。
+pub(crate) fn registry_drop_() {
+    let _ = REGISTRY_DROPS.try_with(|c| c.set(c.get().wrapping_add(1)));
+}
+
+/// 读 `ChannelRegistry_` 的析构次数。
+pub fn registry_drops_() -> u64 {
+    REGISTRY_DROPS.with(Cell::get)
+}
+
+/// 循环退出守卫：随循环 future 一起存活，`Drop` 时按种类自增退出计数。
+///
+/// 用 RAII 而不是在每个 `return` 前手写自增，是为了覆盖**所有**退出点（正常返回、
+/// 错误返回、future 被取消丢弃）。`Drop` 里用 `try_with`：线程 TLS 已开始销毁时
+/// 不 panic，退出计数只是诊断数据。
+pub(crate) struct LoopExitGuard_ {
+    kind_: LoopExitKind_,
+}
+
+/// [`LoopExitGuard_`] 的循环种类。
+#[derive(Clone, Copy)]
+enum LoopExitKind_ {
+    /// 复用循环。
+    Mux,
+    /// 解复用循环。
+    Demux,
+    /// 控制面循环。
+    Main,
+}
+
+impl LoopExitGuard_ {
+    /// 复用循环的退出守卫。
+    pub(crate) fn mux_() -> Self {
+        Self {
+            kind_: LoopExitKind_::Mux,
+        }
+    }
+
+    /// 解复用循环的退出守卫。
+    pub(crate) fn demux_() -> Self {
+        Self {
+            kind_: LoopExitKind_::Demux,
+        }
+    }
+
+    /// 控制面循环的退出守卫。
+    pub(crate) fn main_() -> Self {
+        Self {
+            kind_: LoopExitKind_::Main,
+        }
+    }
+}
+
+impl Drop for LoopExitGuard_ {
+    fn drop(&mut self) {
+        let bump = |cell: &'static std::thread::LocalKey<Cell<u64>>| {
+            let _ = cell.try_with(|c| c.set(c.get().wrapping_add(1)));
+        };
+        match self.kind_ {
+            LoopExitKind_::Mux => bump(&MUX_EXITS),
+            LoopExitKind_::Demux => bump(&DEMUX_EXITS),
+            LoopExitKind_::Main => bump(&MAIN_EXITS),
+        }
+    }
 }
 
 /// 记一次「计时循环扫描时看到等待关闭状态」。

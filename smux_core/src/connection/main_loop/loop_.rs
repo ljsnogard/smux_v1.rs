@@ -196,6 +196,11 @@ pub(crate) async fn main_loop_async_<C, K>(
 {
     // 本循环的本地槽位：建流期 message 暂存是**小对象**（默认 520 B 以内），
     // 按 issue #4 进 `LoopLocalAlloc`（控制面循环一个实例）。
+    //
+    // `_exit_probe` 声明在其它本地量之前，最后析构：退出计数代表请求队列关闭与
+    // 暂存归还都已完成。
+    #[cfg(feature = "test-loop-probe")]
+    let _exit_probe = conn::loop_probe_::LoopExitGuard_::main_();
     let loop_local = shared.reg_().loop_local_alloc_(K_LOCAL_MAIN);
     // 公共 RX 的整帧暂存：容量就是一个最大帧（协商无上界），是**大块**，按 issue #4
     // 直接走 `PageAlloc`，不外套 `BumpListAlloc`。连接一次分配，不依赖临时对象域。
