@@ -16,6 +16,7 @@
 | `src/cli.rs` | 复用 demo 的全部 peer 参数，额外解析 `--soak-*` |
 | `src/mem.rs` | `/proc/<pid>/{status,smaps_rollup}` + glibc `mallinfo2` 快照 |
 | `src/analyze.rs` | warmup 之后的 RSS 斜率 / 增长 / HWM / live heap 判据 |
+| `src/soak.rs` | 轮次规则与 `mem` / `settle` / `slots` / `probe` 事件行 |
 | `src/bin/soak_runner.rs` | 起两个 peer、高频采样、汇总 CSV/Markdown、退出码 |
 | `src/probe_mm.rs` | **已知上游 bug 的最小复现**（默认 `#[ignore]`） |
 
@@ -25,7 +26,7 @@
 cd socks_mem_longtest
 just build          # 三个 peer + 编排器
 just test           # 单测（60 s）
-just soak-short     # 120 轮 × 4 子流 × 64 KiB + 20 s settle，约 40 s
+just soak-short     # 120 轮 × 4 子流 × 64 KiB + 40 s settle，约 60 s
 just soak-long      # 1200 轮 × 8 子流 × 256 KiB + 40 s settle，夜间
 just pair tokio smol
 ```
@@ -45,23 +46,51 @@ just pair tokio smol
   **settle**：所有轮次结束后继续驱动运行时 `--settle` 秒（默认 35），再比较
   `settle RSS − 首轮 RSS`；默认阈值是「已知泄漏 20 KiB/连接 + 3 MiB 噪声」。
 - 出现真实泄漏时，settle 后仍高；`--strict-series` 可把逐轮判据也当失败（排障用）。
+- settle 结束后先调用 glibc `malloc_trim(0)`（`mem::trim_heap_`）再读 settle RSS：
+  把 malloc 的空闲页归还内核，避免把「glibc 保留」误判成泄漏。1200 轮长跑下这一步
+  能把 passive 端 settle RSS 从 12+ MiB 拉回 5–6 MiB，而 live heap 本来就已回落
+  到 0；非 glibc 平台该步骤为空操作。
+- 每轮 teardown 前在 stderr 打印 `slots`（各槽位 pages / live_bytes）与 `probe`
+  （循环退出计数），两个 peer 分开落盘；runner 解析这两份日志并做门禁：
+  `core_drops` / `mux_exits` / `demux_exits` / `main_exits` / `timer_exits` 必须都
+  等于轮数，`conn_static_live` 必须每轮等于首轮基线。
+- `identity_node` / `request` 的 `live_bytes` 在 teardown 前有两态（0，或关闭宽限期
+  内的固定值），**不作为逐轮必须为 0 的判据**——它反映关闭阶段，不是泄漏信号；
+  真正的槽位页泄漏由 settle RSS 与 heaptrack 覆盖。
 
-## 已知残留（重要）
+## 已修复：ring 块泄漏（2026-12-13）
 
-`mm_ptr::Shared` 的分配器句柄泄漏已在上游 `06af41f` 修复：`try_release_` 现在把
-`SharedInner.alloc_` 按值移出、归还控制块后显式 `drop`。`probe_mm` 已取消
-`#[ignore]`，`just test` 现在会守住这个回归。
+长测曾显示每连接约 16–30 KiB 的残留。根因在 `RingBlock_` 的归零释放路径：
+`release_` 手动析构了 `owner_` 与 `ring_`，却漏了普通字段 `block_alloc_`，随后
+`deallocate` 归还整块内存——`block_alloc_` 的 `Drop` 从未运行。于是每建一条环就
+泄漏一份槽位分配器句柄：
 
-但**长测仍显示每连接约 16–30 KiB 的残留**：`just probe-bump` 证明
-`BumpListAlloc` 在最后一个句柄 drop 时会归还首页；heaptrack 仍把三笔
-`315.36K / 60 calls` 的槽位首页记为未释放，并同时列出
-`demux_loop_async_` / `mux_loop_async_` 的任务分配。也就是说，**剩下的不是
-allocator 句柄泄漏，而是连接 teardown 后仍有 `Shared` / 循环任务被持有**（待单独
-定位）。因此：
+- 公共报文的 2 条 ring → `ConnStaticAlloc`；
+- 每条子流 / telegraph 的 2 条 ring → `IdentityNodeAlloc`；
+- 建流期 message 的 2 条 ring → `RequestAlloc`。
 
-- 编排器默认 `--expected-leak-kib-per-conn 0`，长测会如实失败；
-- `just soak-short` 暂时显式传 20 KiB/连接，保持短跑可用来观察其他回归；
-- 定位并修好残留后，删掉这个参数。
+三个槽位的首页因此在整个连接生命周期结束后仍被泄漏的句柄持有。修复见
+`smux_core/src/connection/ring_.rs`（`release_` 显式 `drop_in_place(block_alloc_)`），
+回归单测 `ring_block_releases_block_alloc_on_last_handle_`。
+
+验证（本机 debug，heaptrack 包裹 active peer）：
+
+| 轮数 | 修复前未释放 | 修复后未释放 |
+| ---: | ---: | ---: |
+| 1 | — | 548 B（进程固定残留） |
+| 60 | 948 KiB（3 × 5.25 KiB × 60） | 548 B |
+| 120 | 随轮数线性增长 | 548 B |
+
+修复后 120 轮 × 4 子流 × 64 KiB、settle 20 s：两个 peer 的 settle RSS 与首轮持平、
+glibc live heap 增长 0.00 MiB；每轮 `probe` / `slots` 行显示 `core_drops == rounds`、
+四个循环退出数 == rounds，`conn_static_live` 恒为 1688 B。
+
+## 已知残留
+
+无。`--expected-leak-kib-per-conn` 默认 0，`just soak-short` / `just soak-long` 不再
+扣除任何「已知残留」；保留该参数只为兼容旧命令。
+
+`mm_ptr::Shared` 的分配器句柄泄漏已在 `06af41f` 修复，`probe_mm` 守住回归。
 
 ## 局限
 

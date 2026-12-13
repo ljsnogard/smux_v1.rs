@@ -58,6 +58,12 @@
     `{2048, 4096, 4104, 4776, 5256, 5800, 8196, 16392}`，基线 16/24/48/96/112/136/
     152/184 B 零碎值全部消失；注入累计 288→125 次，在途峰值 440 524→448 144 B
     （1.017×），稳态搬运注入仍 0。
+- [#5 RingBlock_ 归零释放漏析构 block_alloc_，连接 churn 每轮泄漏三个槽位首页](https://github.com/ljsnogard/smux_v1.rs/issues/5)
+  —— **已修复并关闭（2026-12-13，分支 `refactor/conn-alloc`）**：
+  `ring_.rs` 的 `release_` 在 `deallocate` 前显式析构 `block_alloc_`；公共 ring /
+  子流 ring / 建流 message ring 分别泄漏 `ConnStaticAlloc` / `IdentityNodeAlloc` /
+  `RequestAlloc` 句柄。heaptrack 1/60/120 轮对比、stats 与循环退出计数见
+  [`ring-leak-20261213-1150.md`](ring-leak-20261213-1150.md)。
 - 关联：`ljsnogard/bumplist_alloc.rs#1`（`BumpListAllocRef` 的 `AllocatorClone` 实现不健全；
   本方案只依赖 `BumpListAlloc` 自身的 `AllocatorClone`，该 issue 已定 A2 + D 保留）。
 
@@ -79,8 +85,9 @@
 
 | 文档 | 状态 | 一句话 |
 | --- | --- | --- |
-| `handoff-20261213-1140.md` | **现行（交接提示词）** | 长测 residual（每连接 16–30 KiB）的下一步：循环退出诊断、bumplist stats 接入、清理 20 KiB 临时扣除；含下一会话可直接复制的提示词 |
-| `mem-longtest-20261213-0906.md` | **现行（新增 `socks_mem_longtest`）** | 基于 socks_demo `run_phase` 的长跑内存测试：RSS/PSS/HWM/live heap + settle 判据；发现 `mm_ptr::Shared` 漏分配器句柄（每连接 ≈16 KiB），并给出 `bumplist_alloc` stats API 建议 |
+| `ring-leak-20261213-1150.md` | **现行（已修复；smux#5 / bumplist#5 已关闭）** | 连接 churn 每连接 16–30 KiB 残留的根因：`RingBlock_::release_` 漏析构 `block_alloc_`，每条 ring 泄漏一份槽位句柄；含 heaptrack 1/60/120 对比、循环退出计数与 stats 数据 |
+| `handoff-20261213-1140.md` | **历史（交接内容已完成）** | 长测 residual 的交接提示词；后续会话已定位 ring 块泄漏并接入 `bump-stats`，工作项见 `ring-leak-20261213-1150.md` |
+| `mem-longtest-20261213-0906.md` | **现行（新增 `socks_mem_longtest`）** | 基于 socks_demo `run_phase` 的长跑内存测试：RSS/PSS/HWM/live heap + settle 判据；记录 `mm_ptr::Shared` 句柄泄漏（已修）与 ring 块泄漏（已修） |
 | `conn-alloc-20261213-0659.md` | **现行（issue #4 已实施）** | 分支 `refactor/conn-alloc` @ `73ce320`：七个用途分配器收敛为「一个 PageAlloc 页来源 + 五个按寿命划分的 BumpListAlloc 槽位」；含 R1–R5 + S6 的逐轮 alloc_count 实测（注入 288→125、零碎 size 清零、峰值 1.017×）与验证矩阵 |
 | `code-qual-20261207-1900.md` | **现行（rustqual 重构批次；持续进行）** | 分支 `refactor/code-qual` @ `634bc22`：质量分 62.0%→67.6%、findings 374→323、Coupling 100%、SRP module 11→3、DRY duplicate 6→0；含 33 个提交的维度分组、11 次 `just all` 结果与剩余 backlog |
 | `arena-20261206-0540.md` | **现行（issue #1 方案 A″ 实施记录）** | 删 `sw-scope`：每连接一个 `BumpListAlloc<SegregatedFit>`（P8K 首页 11 400 B）+ `Tcs_` 单层 std `Arc` 同步创建 + 7 处暂存改 `Owned`；含提交拆分、alloc_count 改前/改后实测（绑定+监听注入 40→44、建流 168→184、稳态 0）、`just all` 六批与静态门槛 |
