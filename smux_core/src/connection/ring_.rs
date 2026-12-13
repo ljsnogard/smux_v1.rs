@@ -523,6 +523,16 @@ where
     // SAFETY: 环与本块同寿，此处是它唯一一次被放下；`MuxChanBuff_` 无 `Drop`，因此
     // 不会与上面那次释放重复。
     unsafe { core::ptr::drop_in_place(core::ptr::addr_of_mut!((*block_ptr.as_ptr()).ring_)) };
+    // `block_alloc_` 是 `RingBlock_` 的普通字段，但整块内存马上由下面的 `deallocate`
+    // 归还，不会走 `Drop`；必须在这里显式析构。否则**每建一条环就泄漏一份分配器
+    // 句柄**：公共环泄漏 `ConnStaticAlloc`，子流环泄漏 `IdentityNodeAlloc`，建流期
+    // message 环泄漏 `RequestAlloc`，三个槽位的首页因此在连接 drop 后仍不归还
+    // （`BumpListAlloc` 的句柄计数永远差一）。
+    unsafe {
+        core::ptr::drop_in_place(core::ptr::addr_of_mut!(
+            (*block_ptr.as_ptr()).block_alloc_
+        ));
+    }
     // SAFETY: 块正是由 `alloc` 按这个布局分配的，且此处不再使用它。
     unsafe {
         alloc.deallocate(block.cast::<u8>(), Layout::new::<RingBlock_<P, BA>>())
@@ -635,5 +645,93 @@ pub(crate) mod test_support_ {
     pub(crate) fn make_test_channel_(capacity: usize) -> BufferedChannel {
         let owner = Owned::new_uninit_slice(capacity, CoreAlloc);
         new_buffered_channel(owner).expect("测试容量应当落在 ring 允许区间内")
+    }
+}
+
+#[cfg(test)]
+mod tests_ {
+    use core::{
+        alloc::{AllocError, Allocator, AllocatorClone, Layout},
+        ptr::NonNull,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use mm_ptr::{Owned, x_deps::abs_mm::CoreAlloc};
+
+    use super::new_buffered_channel_with;
+
+    /// 计数分配器：用 `live_` 统计自身的存活句柄数（初始为 1）。
+    ///
+    /// 这里只关心「句柄是否析构」，不关心分配字节；`allocate` / `deallocate` 直接
+    /// 转发给 `System`，保证环存储真实可用。
+    struct CountAlloc_ {
+        live_: Arc<AtomicUsize>,
+    }
+
+    impl Clone for CountAlloc_ {
+        fn clone(&self) -> Self {
+            self.live_.fetch_add(1usize, Ordering::SeqCst);
+            CountAlloc_ {
+                live_: self.live_.clone(),
+            }
+        }
+    }
+
+    impl Drop for CountAlloc_ {
+        fn drop(&mut self) {
+            self.live_.fetch_sub(1usize, Ordering::SeqCst);
+        }
+    }
+
+    unsafe impl Allocator for CountAlloc_ {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            std::alloc::System.allocate(layout)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            // SAFETY: 调用方保证 `ptr` / `layout` 来自本分配器。
+            unsafe { std::alloc::System.deallocate(ptr, layout) }
+        }
+    }
+
+    unsafe impl AllocatorClone for CountAlloc_ {}
+
+    /// 测试目标：环块释放时显式析构 `block_alloc_`，不漏分配器句柄。
+    /// Test goal: releasing a ring block destroys its `block_alloc_` field, leaking no
+    /// allocator handle.
+    ///
+    /// - 手段 / Method: 用计数分配器作为环控制块的 `block_alloc` 建一条 64 B 环，
+    ///   drop 外层句柄后依次 drop 两个半部。
+    /// - 判定 / Assertion: 建环后存活句柄为 2（外层 + 块内）；drop 外层后为 1；
+    ///   两个半部都释放后回 0。修复前块内 `block_alloc_` 不会析构，最后一步停在 1。
+    #[test]
+    fn ring_block_releases_block_alloc_on_last_handle_() {
+        let live = Arc::new(AtomicUsize::new(1usize));
+        let backend = CountAlloc_ {
+            live_: Arc::clone(&live),
+        };
+        let owner = Owned::new_uninit_slice(64usize, CoreAlloc);
+        let (tx, rx) =
+            new_buffered_channel_with(owner, backend.clone()).expect("64 B 环容量应当合法");
+
+        assert_eq!(live.load(Ordering::SeqCst), 2usize);
+        drop(backend);
+        assert_eq!(live.load(Ordering::SeqCst), 1usize);
+
+        drop(tx);
+        assert_eq!(
+            live.load(Ordering::SeqCst),
+            1usize,
+            "还有一个半部持有环块，块内分配器句柄应当存活"
+        );
+        drop(rx);
+        assert_eq!(
+            live.load(Ordering::SeqCst),
+            0usize,
+            "环块释放后 `block_alloc_` 必须被析构，否则每条环泄漏一份槽位句柄"
+        );
     }
 }
