@@ -15,7 +15,7 @@ use crate::{
         TcsAbandonGuard_, Tcs_, TrConnAllocCfg, TrConnCfg,
         channel_half::{ChannelRx, ChannelTx, ChannelTxInit_},
         owner_::ChannelOwner_,
-        ring_::{RingBuildErr, new_buffered_channel},
+        ring_::{RingBuildErr, new_buffered_channel_with},
         signal_::{ReadAttach_, WriteAttach_},
         slot_::PushErr_,
     },
@@ -82,7 +82,9 @@ where
     // 两条环：应用写 / 循环读的是发送环，循环写 / 应用读的是接收环。
     // 环被拒（容量非法）或块分配失败时**投一条释放消息**（不取锁）：身份由核心在
     // 下一轮 drain 里归还。
-    let (tx_w, tx_r) = match new_buffered_channel(tx_buff) {
+    // 环存储由调用方交出（`prepare`），环控制块按**子流寿命**进身份节点槽位。
+    let ring_block_alloc = core.reg_().identity_node_alloc_();
+    let (tx_w, tx_r) = match new_buffered_channel_with(tx_buff, ring_block_alloc.clone()) {
         Result::Ok(pair) => pair,
         Result::Err(err) => {
             // 收尾交给 `abort_pending_` 的 retired 位路径（R9）：它会按「对端是否
@@ -95,7 +97,7 @@ where
             });
         }
     };
-    let (rx_w, rx_r) = match new_buffered_channel(rx_buff) {
+    let (rx_w, rx_r) = match new_buffered_channel_with(rx_buff, ring_block_alloc) {
         Result::Ok(pair) => pair,
         Result::Err(err) => {
             // 收尾交给 `abort_pending_` 的 retired 位路径（R9）：它会按「对端是否

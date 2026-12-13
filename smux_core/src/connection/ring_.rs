@@ -40,7 +40,7 @@
 //! 那块内存，因此构建失败只会是**配置错误**，由调用方决定如何处理。
 
 use core::{
-    alloc::{Allocator, AllocatorClone, Layout},
+    alloc::{AllocatorClone, Layout},
     borrow::{Borrow, BorrowMut},
     mem::{ManuallyDrop, MaybeUninit, offset_of},
     ops::{Deref, DerefMut},
@@ -357,9 +357,10 @@ where
 /// 布局由本模块定义，因此 [`ErasedRing_`] 的 vtable 与 `release_` 都能用
 /// `offset_of!` 正确定位 `P`。
 #[repr(C)]
-struct RingBlock_<P>
+struct RingBlock_<P, BA>
 where
     P: TrUnique<Item = [MaybeUninit<u8>]>,
+    BA: AllocatorClone,
 {
     /// 擦除句柄（与 `ring_` 内那份同内容）。
     ///
@@ -372,6 +373,14 @@ where
     ring_: Ring<MuxChanBuff_>,
     /// `P`——由 `drop_owner_` 释放，故不再自动 drop。
     owner_: ManuallyDrop<P>,
+
+    /// **本块自身**的分配器。
+    ///
+    /// 环存储（`P`）与环控制块（本块）可以来自不同槽位：issue #4 下环存储走
+    /// `PageAlloc` / 调用方分配器，而控制块走 `IdentityNodeAlloc`（子流环）或
+    /// `ConnStaticAlloc`（公共 ring）。因此释放时不能用 `P` 的分配器，必须记下
+    /// 建块时真正使用的那个。
+    block_alloc_: BA,
 }
 
 /// 环的**共享句柄**（`RingWriter` / `RingReader` 的 `S`），类型无关。
@@ -391,16 +400,17 @@ pub struct ErasedRing_ {
 
 impl ErasedRing_ {
     /// 由块指针造出共享句柄（**不**增加引用计数：调用方把初始的那份交给它）。
-    fn new_<P>(block: NonNull<RingBlock_<P>>) -> Self
+    fn new_<P, BA>(block: NonNull<RingBlock_<P, BA>>) -> Self
     where
         P: TrUnique<Item = [MaybeUninit<u8>]>
             + TrAllocBy<Alloc: AllocatorClone>,
+        BA: AllocatorClone,
     {
         ErasedRing_ {
             block_: block.cast::<()>(),
-            ring_of_: ring_of_::<P>,
-            retain_: retain_::<P>,
-            release_: release_::<P>,
+            ring_of_: ring_of_::<P, BA>,
+            retain_: retain_::<P, BA>,
+            release_: release_::<P, BA>,
         }
     }
 }
@@ -448,12 +458,13 @@ unsafe impl Sync for ErasedRing_ {}
 /// # Safety
 ///
 /// `block` 必须指向活着的 `RingBlock_<P>`。
-unsafe fn ring_of_<P>(block: NonNull<()>) -> *const Ring<MuxChanBuff_>
+unsafe fn ring_of_<P, BA>(block: NonNull<()>) -> *const Ring<MuxChanBuff_>
 where
     P: TrUnique<Item = [MaybeUninit<u8>]>,
+    BA: AllocatorClone,
 {
     // SAFETY: 由调用方保证；`ring_` 字段按本模块定义的布局存在。
-    unsafe { &block.cast::<RingBlock_<P>>().as_ref().ring_ as *const _ }
+    unsafe { &block.cast::<RingBlock_<P, BA>>().as_ref().ring_ as *const _ }
 }
 
 /// 递增强引用计数。
@@ -461,12 +472,19 @@ where
 /// # Safety
 ///
 /// 同 [`ring_of_`]。
-unsafe fn retain_<P>(block: NonNull<()>)
+unsafe fn retain_<P, BA>(block: NonNull<()>)
 where
     P: TrUnique<Item = [MaybeUninit<u8>]>,
+    BA: AllocatorClone,
 {
     // SAFETY: 由调用方保证；计数本身是原子的。
-    unsafe { block.cast::<RingBlock_<P>>().as_ref().ref_cnt_.fetch_add(1, Ordering::Relaxed) };
+    unsafe {
+        block
+            .cast::<RingBlock_<P, BA>>()
+            .as_ref()
+            .ref_cnt_
+            .fetch_add(1, Ordering::Relaxed)
+    };
 }
 
 /// 递减强引用计数；归零时释放整个块。
@@ -474,12 +492,13 @@ where
 /// # Safety
 ///
 /// 同 [`ring_of_`]；且调用方必须真的持有过一份强引用。
-unsafe fn release_<P>(block: NonNull<()>)
+unsafe fn release_<P, BA>(block: NonNull<()>)
 where
     P: TrUnique<Item = [MaybeUninit<u8>]>
         + TrAllocBy<Alloc: AllocatorClone>,
+    BA: AllocatorClone,
 {
-    let block_ptr = block.cast::<RingBlock_<P>>();
+    let block_ptr = block.cast::<RingBlock_<P, BA>>();
     // SAFETY: 由调用方保证 `block_ptr` 有效。
     let block_ref = unsafe { block_ptr.as_ref() };
     if block_ref.ref_cnt_.fetch_sub(1, Ordering::AcqRel) != 1 {
@@ -490,12 +509,12 @@ where
         block
             .cast::<u8>()
             .as_ptr()
-            .add(offset_of!(RingBlock_<P>, owner_))
+            .add(offset_of!(RingBlock_<P, BA>, owner_))
             .cast::<P>()
     };
-    // 释放块还得用 `P` 自己的分配器，所以先把它 clone 出来再释放 `P`。
-    // SAFETY: `owner_ptr` 指向本块里那份 `P`（已初始化、尚未 drop）。
-    let alloc = (unsafe { &*owner_ptr }).mem_alloc().clone();
+    // 释放控制块用**本块自己的**分配器（可能不同于 `P` 的分配器），先 clone 一份，
+    // 因为随后释放 `P` 会让 `owner_` 失效。
+    let alloc = block_ref.block_alloc_.clone();
     // SAFETY: 由 `RingBlock_` 的契约保证只释放一次；此后不再触碰 `owner_`。
     // 释放走 `MuxChanBuff_` 记下的擦除 vtable —— 「容纳 P 的 drop」这件事的唯一落点。
     unsafe {
@@ -504,8 +523,20 @@ where
     // SAFETY: 环与本块同寿，此处是它唯一一次被放下；`MuxChanBuff_` 无 `Drop`，因此
     // 不会与上面那次释放重复。
     unsafe { core::ptr::drop_in_place(core::ptr::addr_of_mut!((*block_ptr.as_ptr()).ring_)) };
+    // `block_alloc_` 是 `RingBlock_` 的普通字段，但整块内存马上由下面的 `deallocate`
+    // 归还，不会走 `Drop`；必须在这里显式析构。否则**每建一条环就泄漏一份分配器
+    // 句柄**：公共环泄漏 `ConnStaticAlloc`，子流环泄漏 `IdentityNodeAlloc`，建流期
+    // message 环泄漏 `RequestAlloc`，三个槽位的首页因此在连接 drop 后仍不归还
+    // （`BumpListAlloc` 的句柄计数永远差一）。
+    unsafe {
+        core::ptr::drop_in_place(core::ptr::addr_of_mut!(
+            (*block_ptr.as_ptr()).block_alloc_
+        ));
+    }
     // SAFETY: 块正是由 `alloc` 按这个布局分配的，且此处不再使用它。
-    unsafe { alloc.deallocate(block.cast::<u8>(), Layout::new::<RingBlock_<P>>()) };
+    unsafe {
+        alloc.deallocate(block.cast::<u8>(), Layout::new::<RingBlock_<P, BA>>())
+    };
 }
 
 //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
@@ -541,20 +572,48 @@ where
         + TrUnique<Item = [MaybeUninit<u8>]>
         + TrAllocBy<Alloc: AllocatorClone>,
 {
+    // 兼容入口：控制块与环存储共用 `P` 自己的分配器。
+    let block_alloc = owner.mem_alloc().clone();
+    new_buffered_channel_with(owner, block_alloc)
+}
+
+/// 与 [`new_buffered_channel`] 相同，但**环控制块**（`RingBlock_`）改用
+/// `block_alloc` 分配。
+///
+/// # 为什么需要第二个分配器
+///
+/// 环存储（`P`）是「一次性大块」，按 issue #4 走 `PageAlloc` 或调用方交出的分配器；
+/// 而控制块是小对象，应按**环的寿命**进槽位：子流 / telegraph 环走
+/// `IdentityNodeAlloc`，公共报文侧两条 ring 走 `ConnStaticAlloc`。两者类型不同，
+/// 因此必须在建块时分别指定；`RingBlock_` 把 `block_alloc` 记在自己身上，释放时
+/// 才不会误用 `P` 的分配器。
+///
+/// # Errors
+///
+/// 同 [`new_buffered_channel`]。
+pub fn new_buffered_channel_with<P, BA>(
+    owner: P,
+    block_alloc: BA,
+) -> Result<BufferedChannel, RingBuildErr>
+where
+    P: Send + Sync
+        + TrUnique<Item = [MaybeUninit<u8>]>
+        + TrAllocBy<Alloc: AllocatorClone>,
+    BA: AllocatorClone,
+{
     let mut owner = owner;
     let buffer_ = NonNull::from_mut(owner.deref_mut());
     // 先做**不分配**的容量校验，避免为一次注定失败的建环去分配块。
     let view = MuxChanBuff_::new_::<P>(buffer_);
     Ring::check_buffer_size(&view).map_err(RingBuildErr::Capacity)?;
 
-    let alloc = owner.mem_alloc().clone();
-    let raw = alloc
-        .allocate(Layout::new::<RingBlock_<P>>())
+    let raw = block_alloc
+        .allocate(Layout::new::<RingBlock_<P, BA>>())
         .map_err(|_| RingBuildErr::Alloc)?;
-    let block_ptr = raw.cast::<RingBlock_<P>>();
+    let block_ptr = raw.cast::<RingBlock_<P, BA>>();
 
     let ring = Ring::new_unchecked(MuxChanBuff_::new_::<P>(buffer_));
-    // SAFETY: 刚分配的一块 `RingBlock_<P>` 大小的内存，此处首次且唯一一次写入；
+    // SAFETY: 刚分配的一块 `RingBlock_<P, BA>` 大小的内存，此处首次且唯一一次写入；
     // `owner` 的所有权随之转进块，此后只经块的 `owner_` 访问。
     unsafe {
         block_ptr.as_ptr().write(RingBlock_ {
@@ -562,9 +621,10 @@ where
             ref_cnt_: AtomicUsize::new(1),
             ring_: ring,
             owner_: ManuallyDrop::new(owner),
+            block_alloc_: block_alloc,
         });
     }
-    let erased = ErasedRing_::new_::<P>(block_ptr);
+    let erased = ErasedRing_::new_::<P, BA>(block_ptr);
     // SAFETY: 这条环刚建出、只被 `erased` 独占，且本模块不提供 `Weak`（不存在升级
     // 路径），因此两个半部各持一个强引用是安全的；与 `Ring::split_unchecked` 的
     // 两条调用方保证一致。
@@ -585,5 +645,93 @@ pub(crate) mod test_support_ {
     pub(crate) fn make_test_channel_(capacity: usize) -> BufferedChannel {
         let owner = Owned::new_uninit_slice(capacity, CoreAlloc);
         new_buffered_channel(owner).expect("测试容量应当落在 ring 允许区间内")
+    }
+}
+
+#[cfg(test)]
+mod tests_ {
+    use core::{
+        alloc::{AllocError, Allocator, AllocatorClone, Layout},
+        ptr::NonNull,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use mm_ptr::{Owned, x_deps::abs_mm::CoreAlloc};
+
+    use super::new_buffered_channel_with;
+
+    /// 计数分配器：用 `live_` 统计自身的存活句柄数（初始为 1）。
+    ///
+    /// 这里只关心「句柄是否析构」，不关心分配字节；`allocate` / `deallocate` 直接
+    /// 转发给 `System`，保证环存储真实可用。
+    struct CountAlloc_ {
+        live_: Arc<AtomicUsize>,
+    }
+
+    impl Clone for CountAlloc_ {
+        fn clone(&self) -> Self {
+            self.live_.fetch_add(1usize, Ordering::SeqCst);
+            CountAlloc_ {
+                live_: self.live_.clone(),
+            }
+        }
+    }
+
+    impl Drop for CountAlloc_ {
+        fn drop(&mut self) {
+            self.live_.fetch_sub(1usize, Ordering::SeqCst);
+        }
+    }
+
+    unsafe impl Allocator for CountAlloc_ {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            std::alloc::System.allocate(layout)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            // SAFETY: 调用方保证 `ptr` / `layout` 来自本分配器。
+            unsafe { std::alloc::System.deallocate(ptr, layout) }
+        }
+    }
+
+    unsafe impl AllocatorClone for CountAlloc_ {}
+
+    /// 测试目标：环块释放时显式析构 `block_alloc_`，不漏分配器句柄。
+    /// Test goal: releasing a ring block destroys its `block_alloc_` field, leaking no
+    /// allocator handle.
+    ///
+    /// - 手段 / Method: 用计数分配器作为环控制块的 `block_alloc` 建一条 64 B 环，
+    ///   drop 外层句柄后依次 drop 两个半部。
+    /// - 判定 / Assertion: 建环后存活句柄为 2（外层 + 块内）；drop 外层后为 1；
+    ///   两个半部都释放后回 0。修复前块内 `block_alloc_` 不会析构，最后一步停在 1。
+    #[test]
+    fn ring_block_releases_block_alloc_on_last_handle_() {
+        let live = Arc::new(AtomicUsize::new(1usize));
+        let backend = CountAlloc_ {
+            live_: Arc::clone(&live),
+        };
+        let owner = Owned::new_uninit_slice(64usize, CoreAlloc);
+        let (tx, rx) =
+            new_buffered_channel_with(owner, backend.clone()).expect("64 B 环容量应当合法");
+
+        assert_eq!(live.load(Ordering::SeqCst), 2usize);
+        drop(backend);
+        assert_eq!(live.load(Ordering::SeqCst), 1usize);
+
+        drop(tx);
+        assert_eq!(
+            live.load(Ordering::SeqCst),
+            1usize,
+            "还有一个半部持有环块，块内分配器句柄应当存活"
+        );
+        drop(rx);
+        assert_eq!(
+            live.load(Ordering::SeqCst),
+            0usize,
+            "环块释放后 `block_alloc_` 必须被析构，否则每条环泄漏一份槽位句柄"
+        );
     }
 }

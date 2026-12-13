@@ -1,0 +1,53 @@
+# socks_mem_longtest 的配方。
+#
+# 超时纪律（根 AGENTS.md §12）：单测 ≤ 60 s；短长测 ≤ 3 min；长长测 ≤ 15 min。
+set shell := ["bash", "-uc"]
+
+dir := justfile_directory()
+offline := env('LONGTEST_CARGO_OFFLINE', '')
+
+default: test
+
+# 三个运行时各编一次 peer，再编编排器（编排器不绑定运行时）。
+build:
+    cargo build --manifest-path {{dir}}/Cargo.toml {{offline}} --no-default-features --features rt-compio --bin peer_compio
+    cargo build --manifest-path {{dir}}/Cargo.toml {{offline}} --no-default-features --features rt-tokio --bin peer_tokio
+    cargo build --manifest-path {{dir}}/Cargo.toml {{offline}} --no-default-features --features rt-smol --bin peer_smol
+    cargo build --manifest-path {{dir}}/Cargo.toml {{offline}} --bin soak_runner
+
+# 单元测试：判据 / /proc 解析 / mm_ptr 探针（后者默认 ignore）。
+test:
+    timeout 60 cargo test --manifest-path {{dir}}/Cargo.toml {{offline}} --no-default-features --features rt-compio
+
+# 显式跑上游 mm_ptr 复现（预期失败；用于确认 bug 是否仍存在）。
+probe-mm:
+    cargo test --manifest-path {{dir}}/Cargo.toml {{offline}} --no-default-features --features rt-compio \
+        probe_mm -- --ignored --nocapture
+
+# 验证 BumpListAlloc 在最后一个句柄 drop 时归还首页（用计数后端）。
+probe-bump:
+    cargo test --manifest-path {{dir}}/Cargo.toml {{offline}} --no-default-features --features rt-compio \
+        probe_bump -- --nocapture
+
+clippy:
+    timeout 120 cargo clippy --manifest-path {{dir}}/Cargo.toml {{offline}} \
+        --no-default-features --features rt-compio --all-targets -- -D warnings
+
+# 短长测：120 轮 × 4 子流 × 64 KiB，settle 40 s；约 60 s。
+# 默认 `--expected-leak-kib-per-conn 0`：ring 块泄漏已修，长测必须如实通过。
+soak-short: build
+    timeout 180 cargo run --manifest-path {{dir}}/Cargo.toml {{offline}} --bin soak_runner -- \
+        --pair tokio-compio --rounds 120 --warmup 10 --streams 4 \
+        --bytes 64K --chunk 64K --ring-cap 64K --settle 40 --out results
+
+# 长长测：1200 轮 × 8 子流 × 256 KiB，settle 40 s；约 6–10 min，供夜间跑。
+soak-long: build
+    timeout 900 cargo run --manifest-path {{dir}}/Cargo.toml {{offline}} --bin soak_runner -- \
+        --pair tokio-compio --rounds 1200 --warmup 30 --streams 8 \
+        --bytes 256K --chunk 64K --ring-cap 64K --settle 40 --out results
+
+# 跨运行时组合（可选）：`just pair tokio smol`
+pair a b: build
+    timeout 300 cargo run --manifest-path {{dir}}/Cargo.toml {{offline}} --bin soak_runner -- \
+        --pair {{a}}-{{b}} --rounds 120 --warmup 10 --streams 4 \
+        --bytes 64K --chunk 64K --ring-cap 64K --settle 40 --out results

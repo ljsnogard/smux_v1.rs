@@ -1688,7 +1688,7 @@ where
 /// 等待建流完成：等对端的 `OPEN` + `ACCEPT` / `REJECT`，或被取消 / 连接失败打断。
 pub(crate) async fn wait_establish_<C, K>(
     reg: &ChannelRegistry_<C>,
-    owner: &ChannelOwner_<C::ChanOwnerAlloc>,
+    owner: &ChannelOwner_<C::IdentityNodeAlloc>,
     cancel: K,
 ) -> Result<EstablishOutcome_, MuxError>
 where

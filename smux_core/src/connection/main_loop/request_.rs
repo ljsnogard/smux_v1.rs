@@ -101,7 +101,7 @@ where
         remote_dock: Dock,
 
         /// 该子流的共享状态句柄。
-        owner: ChannelOwner_<C::ChanOwnerAlloc>,
+        owner: ChannelOwner_<C::IdentityNodeAlloc>,
 
         /// 本端角色。
         role_: EstablishRole_,
@@ -122,7 +122,7 @@ where
         remote_dock: Dock,
 
         /// 该子流的共享状态句柄。
-        owner: ChannelOwner_<C::ChanOwnerAlloc>,
+        owner: ChannelOwner_<C::IdentityNodeAlloc>,
 
         /// 本端角色。
         role_: EstablishRole_,
@@ -198,20 +198,20 @@ where
         dock: Dock,
 
         /// 解绑请求标志。
-        unbind_: Shared<AtomicBool, C::ChanOwnerAlloc>,
+        unbind_: Shared<AtomicBool, C::IdentityNodeAlloc>,
     },
 
     /// 新建的 pending channel：身份节点 + app 侧 message ring 两半。
     Channel {
         /// 该子流的共享状态句柄。
-        owner: ChannelOwner_<C::ChanOwnerAlloc>,
+        owner: ChannelOwner_<C::IdentityNodeAlloc>,
 
         /// app 侧 message ring（写 outgoing / 读 incoming）。
         msg_: PendingMsgApp_,
     },
 
     /// 新建的 listener 身份节点。
-    Listener(LsnOwner_<C::ChanOwnerAlloc>),
+    Listener(LsnOwner_<C::IdentityNodeAlloc>),
 
     /// 仅表示「已受理」（`Accept` / `Reject` 请求使用）。
     Unit,
@@ -221,10 +221,10 @@ where
 
     /// `TakeInbound` 的答复：`Some((remote, owner, msg_))` = 取到一条待决入向请求；
     /// `None` = 当前没有（调用方等 listener 通知槽再请求）。
-    Inbound(Option<(Dock, ChannelOwner_<C::ChanOwnerAlloc>, PendingMsgApp_)>),
+    Inbound(Option<(Dock, ChannelOwner_<C::IdentityNodeAlloc>, PendingMsgApp_)>),
 
     /// `OpenTelegraph` 的答复：该端点的身份节点句柄。
-    Telegraph(TelegraphOwner_<C::ChanOwnerAlloc>),
+    Telegraph(TelegraphOwner_<C::IdentityNodeAlloc>),
 }
 
 /// `main_loop` 的统一错误。

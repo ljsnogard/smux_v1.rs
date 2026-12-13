@@ -1,24 +1,23 @@
-//! 连接级 bump arena：`bumplist_alloc` 的 `SegregatedFit` 策略 + P8K 页。
+//! 请求 / 事务槽位上的完成源：`RequestAlloc` + 单层 [`mm_ptr::Shared`]。
 //!
-//! 本模块取代旧的 `scope_.rs`（其依赖的临时对象域库），只承载一类对象：请求完成源
-//! 本体 [`TcsInner_`]。设计定稿见 GitHub issue `ljsnogard/smux_v1.rs#1`（方案 A″）：
+//! issue `ljsnogard/smux_v1.rs#4` 起，`Tcs_` 不再有**独立的**连接级 arena：它直接
+//! 落在连接建立时创建的 `RequestAlloc` 槽位（`BumpListAlloc<BigPage<SegregatedFit>, …>`，
+//! 默认 P2K）里，与 pending ring、建流暂存、冷路径 `Vec` 共享同一个生命周期域。
 //!
-//! - **每连接一个 arena**：[`BumpListAlloc`] 是纯句柄（一个指针宽），`Clone` 只增加
-//!   第一页 Core 的引用计数，最后一个句柄析构时才把所有页归还给底层分配器；
+//! - [`ConnArena_`] 就是 [`TrConnAllocCfg::RequestAlloc`] 的别名：纯句柄（一个指针宽），
+//!   `Clone` 只增加第一页 Core 的引用计数，最后一个句柄析构时才把所有页归还给页来源；
 //! - **完成源用单层 [`mm_ptr::Shared`]**：`Shared::try_new(value, arena.clone())` 把
-//!   `SharedInner` 控制块与数据**一起**分在 arena 里；`Shared` 句柄自带的 `alloc`
-//!   字段持一份 arena 克隆来保活。因此：
-//!   - 不再需要显式「关闭连接级域」（旧 `close_conn_scope_`）——最后一个强引用
-//!     Drop 时 `Shared` 依次「析构数据 → 用 `alloc` 归还块 → 析构 `alloc`（arena
-//!     计数递减）」，释放与保活都由 `mm_ptr` 保证；
+//!   `SharedInner` 控制块与数据**一起**分在槽位里；`Shared` 句柄自带的 `alloc`
+//!   字段持一份槽位克隆来保活。因此：
+//!   - 不再需要显式「关闭连接级域」——最后一个强引用 Drop 时 `Shared` 依次
+//!     「析构数据 → 用 `alloc` 归还块 → 析构 `alloc`（槽位计数递减）」；
 //!   - 没有第二层引用计数、没有自研引用计数头、**零新 unsafe**。
 //!
 //! # 页大小与开销
 //!
-//! 选 P8K：`SegregatedFit` 的第一页另带约 3 KiB 的页级索引区，首页 backing 实测
-//! **11400 B**（相对旧临时对象域方案每连接 64 KiB 页约 −82.6%）；一个 128 B 块在首页可
-//! 放约 53 个，超过首页容量时按需追加页。完成源每请求一个、并发在途数决定峰值页
-//! 数，`SegregatedFit` 保证块释放后按尺寸复用，不会随请求数线性增长。
+//! 页大小由 `TrConnAllocCfg::request_page_size()` 决定，默认 `P2K`（可按配置覆盖）。
+//! `SegregatedFit` 保证块释放后按尺寸复用，不会随请求数线性增长；完成源每请求一个、
+//! 并发在途数决定峰值页数。
 //!
 //! # 依赖面
 //!
@@ -35,21 +34,13 @@
 
 use mm_ptr::Shared;
 
-use bumplist_alloc::{BumpListAlloc, BumpListAllocError, PageSize, SegregatedFit};
+use crate::connection::{TrConnAllocCfg, tcs_::TcsInner_};
 
-use crate::connection::{TrConnAllocCfg, TrMuxAllocConfig, tcs_::TcsInner_};
-
-/// 连接级 arena 的页大小。
+/// 连接级请求槽位：完成源（[`TcsOf_`]）与其它请求期小对象共享它。
 ///
-/// P8K 的取舍见模块文档「页大小与开销」：首页 backing 11400 B，128 B 块首页约 53 个。
-const K_ARENA_PAGE_SIZE: PageSize = PageSize::P8K;
-
-/// 连接级 bump arena：页来源是调用方注入的 [`TrMuxAllocConfig::RegistryAlloc`]。
-///
-/// 纯句柄：`Clone` 只加引用计数、`Drop` 只在最后一个句柄时归还所有页。连接内的
-/// 完成源（[`TcsOf_`]）共享同一个 arena。
-pub(crate) type ConnArena_<C> =
-    BumpListAlloc<SegregatedFit, <C as TrMuxAllocConfig>::RegistryAlloc>;
+/// 它就是 [`TrConnAllocCfg::RequestAlloc`]——实例由 `ChannelRegistry_::new_` 建立，
+/// 页来源是连接的 [`TrMuxAllocConfig::PageAlloc`]。
+pub(crate) type ConnArena_<C> = <C as TrConnAllocCfg>::RequestAlloc;
 
 /// 请求完成源的 [`Shared`] 句柄：控制块与数据都在连接级 arena 里。
 ///
@@ -57,43 +48,54 @@ pub(crate) type ConnArena_<C> =
 /// 分配器类型）。最后一个强引用 Drop 时 `Shared` 用句柄内的 `alloc` 归还块。
 pub(crate) type TcsOf_<T, C> = Shared<TcsInner_<T>, ConnArena_<C>>;
 
-/// 用调用方注入的结构分配器建一个连接级 arena。
+/// 测试用：按默认配置建一个连接级静态槽位实例。
 ///
-/// `alloc` 只作为 arena 的**页来源**：普通页按 [`K_ARENA_PAGE_SIZE`] 申请，超页请求
-/// 返回 [`core::alloc::AllocError`]（未开启 `big_page` 特性；完成源是小对象，不会
-/// 超页）。
-///
-/// # Errors
-///
-/// - 页大小在当前平台不受支持；
-/// - 页大小放不下第一页的元数据与一个最小分配块；
-/// - 底层分配器无法提供第一页。
-///
-/// 三种情形都返回 [`BumpListAllocError`]，由调用方映射为连接级错误。
-pub(crate) fn new_arena_<C>(
-    alloc: <C as TrMuxAllocConfig>::RegistryAlloc,
-) -> Result<ConnArena_<C>, BumpListAllocError>
-where
-    C: TrConnAllocCfg + 'static,
-{
-    BumpListAlloc::with_strategy::<SegregatedFit, _>(alloc, K_ARENA_PAGE_SIZE)
-}
-
-/// 测试用：造一个使用默认配置分配器的连接级 arena。
-///
-/// 单元测试与生产路径同构（同样的页大小与策略），但每个用例拿自己的 arena，因此
-/// 一个用例的块释放不会影响别的用例。
+/// 与生产路径同构（同一个 `TrSlotAlloc::create_`），供需要 `Shared<_, ConnStatic>`
+/// 的单测使用；每个用例各拿一个实例，互不影响。
 ///
 /// # Panics
 ///
-/// 第一页分配失败时 panic。测试里没有可恢复的调用方，且第一页失败等价于 OOM。
+/// 第一页分配失败时 panic（测试里等价于 OOM）。
+#[cfg(test)]
+pub(crate) fn new_test_conn_static_<C>() -> <C as TrConnAllocCfg>::ConnStaticAlloc
+where
+    C: TrConnAllocCfg + Default + 'static,
+{
+    let cfg = C::default();
+    <C::ConnStaticAlloc as crate::connection::TrSlotAlloc>::create_(
+        cfg.page_alloc(),
+        cfg.conn_static_page_size(),
+    )
+    .expect("测试用连接级静态槽位应当可创建")
+}
+
+/// 测试用：按默认配置建一个身份节点槽位实例。
+///
+/// # Panics
+///
+/// 第一页分配失败时 panic（测试里等价于 OOM）。
+#[cfg(test)]
+pub(crate) fn new_test_identity_node_<C>() -> <C as TrConnAllocCfg>::IdentityNodeAlloc
+where
+    C: TrConnAllocCfg + Default + 'static,
+{
+    let cfg = C::default();
+    <C::IdentityNodeAlloc as crate::connection::TrSlotAlloc>::create_(
+        cfg.page_alloc(),
+        cfg.identity_node_page_size(),
+    )
+    .expect("测试用身份节点槽位应当可创建")
+}
+
+/// 测试用：造一个使用默认配置分配器的连接级 arena。
 #[cfg(test)]
 pub(crate) fn new_test_arena_<C>() -> ConnArena_<C>
 where
     C: TrConnAllocCfg + Default + 'static,
 {
     let cfg = C::default();
-    new_arena_::<C>(cfg.registry_alloc()).expect("测试用连接级 arena 应当可创建")
+    <C::RequestAlloc as crate::connection::TrSlotAlloc>::create_(cfg.page_alloc(), cfg.request_page_size())
+        .expect("测试用请求槽位应当可创建")
 }
 
 #[cfg(test)]

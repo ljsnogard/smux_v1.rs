@@ -5,7 +5,7 @@ use abs_cancel::TrCancellationToken;
 
 use crate::{
     connection::{
-        Dock, TrConnAllocCfg, TrConnCfg,
+        Dock, TrConnAllocCfg, TrConnCfg, TrMuxAllocConfig,
         owner_::{ChannelOwner_, TelegraphOwner_},
         ring_::{BufferedRx, BufferedTx},
         signal_::{HINT_W_PEER_CLOSED, ReadAttach_, WriteAttach_},
@@ -24,7 +24,7 @@ pub(super) struct ReadEntry_<C>
 where
     C: TrConnAllocCfg + 'static,
 {
-    pub(super) owner_: ChannelOwner_<C::ChanOwnerAlloc>,
+    pub(super) owner_: ChannelOwner_<C::IdentityNodeAlloc>,
     pub(super) writer_: BufferedTx,
 }
 
@@ -33,7 +33,7 @@ pub(super) struct WriteEntry_<C>
 where
     C: TrConnAllocCfg + 'static,
 {
-    pub(super) owner_: ChannelOwner_<C::ChanOwnerAlloc>,
+    pub(super) owner_: ChannelOwner_<C::IdentityNodeAlloc>,
     pub(super) reader_: BufferedRx,
 
     /// 「对端 `FIN` 已经推进过拆流记账」：状态位是持久的，没有这一格，写循环每轮
@@ -52,14 +52,14 @@ where
 /// 增删都要自己用分配器构造 / 释放节点；`BTreeMap` 直接以调用方注入的分配器
 /// （`allocator_api` 的 `new_in`）承担这些分配，查找降到 O(log n)。
 pub(super) type ReadTable_<C> = crate::connection::dock_index_::DockBPlusTree_<
-    <C as TrConnAllocCfg>::LocalTableAlloc,
+    <C as TrMuxAllocConfig>::PageAlloc,
     (Dock, Dock),
     ReadEntry_<C>,
 >;
 
 /// 复用循环的本地表：dock 对 → 该子流的发送环读端与共享状态。
 pub(super) type WriteTable_<C> = crate::connection::dock_index_::DockBPlusTree_<
-    <C as TrConnAllocCfg>::LocalTableAlloc,
+    <C as TrMuxAllocConfig>::PageAlloc,
     (Dock, Dock),
     WriteEntry_<C>,
 >;
@@ -82,7 +82,7 @@ where
     C: TrConnAllocCfg + 'static,
 {
     /// 该端点的身份节点句柄（含发送长度队列）。
-    pub(super) owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
+    pub(super) owner_: TelegraphOwner_<C::IdentityNodeAlloc>,
 
     /// 会话侧发送环读端（应用写、本循环读）。
     pub(super) reader_: BufferedRx,
@@ -96,14 +96,14 @@ where
 /// 表里**有**条目就是「有接收方」：没有条目时到达的 `DATAGRAM` 整帧丢弃，连丢弃计数
 /// 都不记（无人可归因）。
 pub(super) type TgReadTable_<C> = crate::connection::dock_index_::DockBPlusTree_<
-    <C as TrConnAllocCfg>::LocalTableAlloc,
+    <C as TrMuxAllocConfig>::PageAlloc,
     Dock,
     TgRecvCtx_<C>,
 >;
 
 /// 复用循环的 telegraph 表：`local_dock` → 发送环读端与身份句柄。
 pub(super) type TgWriteTable_<C> = crate::connection::dock_index_::DockBPlusTree_<
-    <C as TrConnAllocCfg>::LocalTableAlloc,
+    <C as TrMuxAllocConfig>::PageAlloc,
     Dock,
     TgWriteEntry_<C>,
 >;

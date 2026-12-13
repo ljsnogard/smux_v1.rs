@@ -3,7 +3,6 @@
 
 use abs_buff::error::{TrTaggedError, WriteErrTag};
 use abs_cancel::TrCancellationToken;
-use bumplist_alloc::{BigPage, BumpListAlloc, MostFullFirst, PageSize};
 use mm_ptr::Owned;
 
 use crate::{
@@ -12,6 +11,7 @@ use crate::{
         FrameKind, MuxError, TrConnCfg, flags,
         frame_::{K_MAX_FRAME_HEADER, encode_header_},
         frame_parser_,
+        mux_connection::K_LOCAL_DEMUX,
         ring_::BufferedTx,
         signal_::{
             HINT_R_RELEASE, HINT_R_RX_CONSUMED, HINT_W_PEER_CLOSED, HINT_W_TX_READY,
@@ -51,6 +51,10 @@ pub(crate) async fn demux_loop_async_<C, K>(
     //
     // 本地表分配器是并发安全的纯句柄（`AllocatorClone`），取它**不需要**等注册表锁：
     // 整个循环启动阶段只克隆一次，各结构各拿一份。
+    //
+    // `_exit_probe` 声明在其它守卫之前，最后析构：退出计数代表整条收尾路径走完。
+    #[cfg(feature = "test-loop-probe")]
+    let _exit_probe = conn::loop_probe_::LoopExitGuard_::demux_();
     let table_alloc = shared.reg_.local_table_alloc_();
     let mut table: DemuxLocalGuard_<'_, C> = DemuxLocalGuard_ {
         table: conn::dock_index_::DockBPlusTree_::new_in(table_alloc.clone())
@@ -71,24 +75,21 @@ pub(crate) async fn demux_loop_async_<C, K>(
     let mut tg_live = conn::dock_index_::DockSet_::new_in(table_alloc.clone())
         .expect("2 KiB B 树足以容纳存活的 telegraph dock");
 
-    // 本循环的 scratch bump：只承载「已消失」dock 列表这类小对象，页来源是本地表
-    // 分配器。载荷缓冲**不**放在这里：一帧可达 `max_packet_size`（协商无上界），
-    // 而 `BumpListAlloc` 未开 `big_page` 时不能分配超过一页的块；它仍走注入分配器
-    // 上的 `Owned<[u8], _>`（同步分配，整条连接只分配一次）。
-    let bump = BumpListAlloc::with_policy::<BigPage<MostFullFirst>>(table_alloc, PageSize::P4K)
-        .expect("P8K 页的索引与空闲块放得下，第一页应当可分配");
-    // 「已消失」的 dock 列表：复用同一个 `Vec`，分配器就是本循环的 bump。
-    let mut gone = alloc::vec::Vec::new_in(&bump);
+    // 本循环的本地槽位：只承载「已消失」dock 列表这类**小对象**（issue #4 的
+    // `LoopLocalAlloc`，解复用循环一个实例）。「已消失」列表复用同一个 `Vec`。
+    let loop_local = shared.reg_.loop_local_alloc_(K_LOCAL_DEMUX);
+    let mut gone = alloc::vec::Vec::new_in(&loop_local);
 
     // 控制帧的暂存：只用于「帧头解析完成、载荷已经整块在环上」之后的取载荷。
-    // 连接级环本身已经是暂存，因此这里只需要容纳**一帧**的最大载荷。走注入的结构
-    // 分配器（`Owned<[u8], _>`，同步分配），整条连接只分配一次。
+    // 它是**大块**（可达 `max_packet_size`，协商无上界），按 issue #4 直接走
+    // `PageAlloc`，不外套 `BumpListAlloc`；整条连接只分配一次。
+    let page_alloc = shared.reg_.page_alloc_();
     let Result::Ok(mut payload) = Owned::<[u8], _>::try_new_slice(
         shared.max_packet_size_,
         |_i, slot| {
             slot.write(0u8);
         },
-        shared.reg_.registry_alloc_(),
+        &page_alloc,
     ) else {
         return;
     };

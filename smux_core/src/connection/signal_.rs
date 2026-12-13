@@ -137,7 +137,7 @@ where
         pair_: (Dock, Dock),
 
         /// 该子流的共享状态。
-        owner_: ChannelOwner_<C::ChanOwnerAlloc>,
+        owner_: ChannelOwner_<C::IdentityNodeAlloc>,
 
         /// 会话侧发送环读端（应用写、写循环读）。
         reader_: BufferedRx,
@@ -159,7 +159,7 @@ where
         local_dock_: Dock,
 
         /// 该端点的身份节点句柄（循环由它取「已提交报文长度」队列）。
-        owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
+        owner_: TelegraphOwner_<C::IdentityNodeAlloc>,
 
         /// 会话侧发送环读端（应用写、本循环读）。
         reader_: BufferedRx,
@@ -173,7 +173,7 @@ where
     /// 造一条 channel 的写侧 `Attach`。
     pub(crate) fn new_(
         pair: (Dock, Dock),
-        owner_: ChannelOwner_<C::ChanOwnerAlloc>,
+        owner_: ChannelOwner_<C::IdentityNodeAlloc>,
         reader_: BufferedRx,
     ) -> Self {
         WriteAttach_::Channel {
@@ -191,7 +191,7 @@ where
     /// 造一条 telegraph 的写侧 `Attach`。
     pub(crate) fn new_tg_(
         local_dock_: Dock,
-        owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
+        owner_: TelegraphOwner_<C::IdentityNodeAlloc>,
         reader_: BufferedRx,
     ) -> Self {
         WriteAttach_::Telegraph {
@@ -205,7 +205,7 @@ where
     #[allow(clippy::type_complexity, reason = "返回元组即调用方要的三件套")]
     pub(crate) fn into_parts_(
         self,
-    ) -> Option<((Dock, Dock), ChannelOwner_<C::ChanOwnerAlloc>, BufferedRx)> {
+    ) -> Option<((Dock, Dock), ChannelOwner_<C::IdentityNodeAlloc>, BufferedRx)> {
         match self {
             WriteAttach_::Channel {
                 pair_,
@@ -230,7 +230,7 @@ where
         pair_: (Dock, Dock),
 
         /// 该子流的共享状态。
-        owner_: ChannelOwner_<C::ChanOwnerAlloc>,
+        owner_: ChannelOwner_<C::IdentityNodeAlloc>,
 
         /// 会话侧接收环写端（读循环写、应用读）。
         writer_: BufferedTx,
@@ -242,7 +242,7 @@ where
         local_dock_: Dock,
 
         /// 该端点的身份节点句柄（接收方向的报文边界记在它内联的队列里）。
-        owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
+        owner_: TelegraphOwner_<C::IdentityNodeAlloc>,
 
         /// 会话侧接收环写端（读循环写、本循环读）。
         writer_: BufferedTx,
@@ -256,7 +256,7 @@ where
     /// 造一条 channel 的读侧 `Attach`。
     pub(crate) fn new_(
         pair: (Dock, Dock),
-        owner_: ChannelOwner_<C::ChanOwnerAlloc>,
+        owner_: ChannelOwner_<C::IdentityNodeAlloc>,
         writer_: BufferedTx,
     ) -> Self {
         ReadAttach_::Channel {
@@ -269,7 +269,7 @@ where
     /// 造一条 telegraph 的读侧 `Attach`。
     pub(crate) fn new_tg_(
         local_dock_: Dock,
-        owner_: TelegraphOwner_<C::ChanOwnerAlloc>,
+        owner_: TelegraphOwner_<C::IdentityNodeAlloc>,
         writer_: BufferedTx,
     ) -> Self {
         ReadAttach_::Telegraph {
@@ -283,7 +283,7 @@ where
     #[allow(clippy::type_complexity, reason = "返回元组即调用方要的三件套")]
     pub(crate) fn into_parts_(
         self,
-    ) -> Option<((Dock, Dock), ChannelOwner_<C::ChanOwnerAlloc>, BufferedTx)> {
+    ) -> Option<((Dock, Dock), ChannelOwner_<C::IdentityNodeAlloc>, BufferedTx)> {
         match self {
             ReadAttach_::Channel {
                 pair_,

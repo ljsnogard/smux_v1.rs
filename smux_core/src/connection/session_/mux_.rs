@@ -3,7 +3,6 @@
 use core::{future::poll_fn, ptr::NonNull, task::Poll};
 
 use abs_cancel::TrCancellationToken;
-use bumplist_alloc::{BigPage, BumpListAlloc, MostFullFirst, PageSize};
 use mm_ptr::Owned;
 
 use crate::{
@@ -11,6 +10,7 @@ use crate::{
         self as conn,
         MuxError, TrConnCfg,
         public_channel_::{ChunkReadState_, PublicChunkIo_},
+        mux_connection::K_LOCAL_MUX,
         ring_::BufferedRx,
         signal_::{
             HINT_W_FIN_ENQUEUED, HINT_W_PEER_CLOSED, HINT_W_RELEASED, HINT_W_RESET_ENQUEUED,
@@ -120,6 +120,12 @@ pub(crate) async fn mux_loop_async_<C, K>(
     //
     // 守卫在作用域**最后**析构，因此"封口"晚于本循环自己那些表 / 事件队列的关闭，
     // 不会与它们的唤醒语义打架。
+    //
+    // `_exit_probe` 必须声明在其它守卫之前：本地变量按**逆序**析构，它最后 drop，
+    // 因此退出计数晚于封口与表收尾，代表"这个循环真的结束了"。
+    #[cfg(feature = "test-loop-probe")]
+    let _exit_probe = conn::loop_probe_::LoopExitGuard_::mux_();
+
     let mut tx_stage = tx_stage;
 
     // 传输写半边的收尾守卫（见 `TxSealGuard_` 的类型文档）。
@@ -151,19 +157,17 @@ pub(crate) async fn mux_loop_async_<C, K>(
     // park 期间被合并提示唤醒时，把掩码带到这里、在下一轮顶部统一处理。
     let mut pending_hints = 0u64;
 
-    let bump = {
-        let alloc = shared.reg_.registry_alloc_();
-        BumpListAlloc::with_policy::<BigPage<MostFullFirst>>(alloc, PageSize::P4K)
-            .expect("P4K should work")
-    };
-
+    // 复用循环目前没有「本地小对象」需要承载，但槽位布局固定为三个实例（issue #4）；
+    // 这里只取一份句柄，页面已在建连时由槽位创建分配。
+    let _loop_local = shared.reg_.loop_local_alloc_(K_LOCAL_MUX);
     // 环段字节的搬出暂存：`clone_items_from_buff` / `move_items_to_buff` 需要一个
-    // 连续切片作为中间落点（段本身不能作为 `write_all_async_` 的源）。走注入的结构
-    // 分配器（`Owned<[u8], _>`，同步分配），整条连接只分配一次。
+    // 连续切片作为中间落点（段本身不能作为 `write_all_async_` 的源）。它是**大块**
+    // （`K_MAX_DATA_CHUNK`），按 issue #4 直接走 `PageAlloc`，不外套 `BumpListAlloc`。
+    let page_alloc = shared.reg_.page_alloc_();
     let Result::Ok(mut scratch) = Owned::<[u8], _>::try_new_slice(
         K_MAX_DATA_CHUNK,
         |_i, slot| { slot.write(0u8); },
-        &bump,
+        &page_alloc,
     ) else {
         return;
     };

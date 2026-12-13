@@ -84,16 +84,16 @@ use crate::x_deps::{abs_cancel, abs_sync, atomex, atomic_sync};
 //-- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ---- ----
 
 /// 协作式锁的取锁会话（`CooperativeRwLockOwned<T>` 的默认参数展开）。
-pub(crate) type CoopSession_<'a, T> =
-    CooperativeAcqSession<'a, T, usize, AtomicUsize, StrictOrderings>;
+pub(crate) type CoopSession_<'a, T, A = alloc::alloc::Global> =
+    CooperativeAcqSession<'a, T, usize, AtomicUsize, StrictOrderings, A>;
 
 /// 协作式锁的读守卫。
-pub(crate) type CoopReadGuard_<'a, 'g, T> =
-    ReaderGuard<'a, 'g, T, usize, AtomicUsize, StrictOrderings>;
+pub(crate) type CoopReadGuard_<'a, 'g, T, A = alloc::alloc::Global> =
+    ReaderGuard<'a, 'g, T, usize, AtomicUsize, StrictOrderings, A>;
 
 /// 协作式锁的写守卫。
-pub(crate) type CoopWriteGuard_<'a, 'g, T> =
-    WriterGuard<'a, 'g, T, usize, AtomicUsize, StrictOrderings>;
+pub(crate) type CoopWriteGuard_<'a, 'g, T, A = alloc::alloc::Global> =
+    WriterGuard<'a, 'g, T, usize, AtomicUsize, StrictOrderings, A>;
 
 /// 取锁等待期间被取消（[`acquire_read_`] / [`acquire_write_`] 的失败）。
 ///
@@ -105,11 +105,12 @@ pub(crate) struct LockCancelled_;
 ///
 /// 调用点自己建会话（`lock.acquire_session()`）并把它借给本函数，守卫因此挂在
 /// 调用方的会话上，可以正常逃逸回调用点使用。
-pub(crate) async fn acquire_read_<'a, 'g, T, K>(
-    session: &'g mut CoopSession_<'a, T>,
+pub(crate) async fn acquire_read_<'a, 'g, T, A, K>(
+    session: &'g mut CoopSession_<'a, T, A>,
     cancel: K,
-) -> Result<CoopReadGuard_<'a, 'g, T>, LockCancelled_>
+) -> Result<CoopReadGuard_<'a, 'g, T, A>, LockCancelled_>
 where
+    A: AllocatorClone + Send + Sync,
     K: TrCancellationToken,
 {
     if let Result::Ok(guard) = session.try_read() {
@@ -123,11 +124,12 @@ where
 }
 
 /// 异步取**写**许可：语义与 [`acquire_read_`] 对称。
-pub(crate) async fn acquire_write_<'a, 'g, T, K>(
-    session: &'g mut CoopSession_<'a, T>,
+pub(crate) async fn acquire_write_<'a, 'g, T, A, K>(
+    session: &'g mut CoopSession_<'a, T, A>,
     cancel: K,
-) -> Result<CoopWriteGuard_<'a, 'g, T>, LockCancelled_>
+) -> Result<CoopWriteGuard_<'a, 'g, T, A>, LockCancelled_>
 where
+    A: AllocatorClone + Send + Sync,
     K: TrCancellationToken,
 {
     if let Result::Ok(guard) = session.try_write() {

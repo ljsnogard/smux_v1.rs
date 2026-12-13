@@ -19,7 +19,6 @@ use core::{
 
 use abs_cancel::{NonCancellableToken, TrCancellationToken};
 use abs_smux::dock::TrDock;
-use bumplist_alloc::{BigPage, BumpListAlloc, MostFullFirst, PageSize};
 use mm_ptr::Owned;
 
 use crate::{
@@ -41,7 +40,7 @@ use crate::{
         session_::MuxShared_,
         HINT_MAIN_RELEASE, HINT_MAIN_RESET, HINT_MAIN_RETIRED, HINT_MAIN_TIMER,
         HINT_MAIN_TX_DRAINED, HINT_MAIN_WINDOW_DIRTY,
-        mux_connection::{K_CLOSE_NONE, K_CLOSE_TIMEOUT},
+        mux_connection::{K_CLOSE_NONE, K_CLOSE_TIMEOUT, K_LOCAL_MAIN},
         signal_::{
             ControlFrame_, HINT_R_RELEASE, HINT_W_FIN_ENQUEUED, HINT_W_PEER_CLOSED,
             HINT_W_RELEASED, HINT_W_RESET_ENQUEUED, HINT_W_TX_CLOSED,
@@ -195,26 +194,24 @@ pub(crate) async fn main_loop_async_<C, K>(
     C: TrConnCfg,
     K: TrCancellationToken,
 {
-    // 本循环的 scratch bump：两个固定暂存（整帧 / message）都从它出，页来源是连接
-    // 结构分配器的**锁外克隆**（`registry_alloc_` 不取锁）。
+    // 本循环的本地槽位：建流期 message 暂存是**小对象**（默认 520 B 以内），
+    // 按 issue #4 进 `LoopLocalAlloc`（控制面循环一个实例）。
     //
-    // 页大小取 P8K：默认协商 `max_packet_size = 4096`，整帧缓冲放得下。更大的协商值
-    // （帧长无上界）在未开 `big_page` 时放不进单页，`try_new_slice` 会失败——这是
-    // per-loop bump 方向的已知限制（见 issue #3 的 S1）。
-    let bump = {
-        let alloc = shared.reg_().registry_alloc_();
-        BumpListAlloc::with_policy::<BigPage<MostFullFirst>>(alloc, PageSize::P4K)
-            .expect("P8K 页的索引与空闲块放得下，第一页应当可分配")
-    };
-    // 公共 RX 的整帧暂存：连接一次分配，容量就是一个最大帧。分配器是本循环的
-    // scratch bump（同步分配），不再依赖临时对象域。
+    // `_exit_probe` 声明在其它本地量之前，最后析构：退出计数代表请求队列关闭与
+    // 暂存归还都已完成。
+    #[cfg(feature = "test-loop-probe")]
+    let _exit_probe = conn::loop_probe_::LoopExitGuard_::main_();
+    let loop_local = shared.reg_().loop_local_alloc_(K_LOCAL_MAIN);
+    // 公共 RX 的整帧暂存：容量就是一个最大帧（协商无上界），是**大块**，按 issue #4
+    // 直接走 `PageAlloc`，不外套 `BumpListAlloc`。连接一次分配，不依赖临时对象域。
     // 零初始化只是为了拿到已初始化的 `[u8]`；暂存内容随后会被整帧覆盖。
+    let page_alloc = shared.reg_().page_alloc_();
     let Result::Ok(mut rx_scratch) = Owned::<[u8], _>::try_new_slice(
         shared.max_packet_size_(),
         |_i, slot| {
             slot.write(0u8);
         },
-        &bump,
+        &page_alloc,
     ) else {
         exit_(&ctl);
         return;
@@ -234,7 +231,7 @@ pub(crate) async fn main_loop_async_<C, K>(
         |_i, slot| {
             slot.write(0u8);
         },
-        &bump,
+        &loop_local,
     ) else {
         exit_(&ctl);
         return;

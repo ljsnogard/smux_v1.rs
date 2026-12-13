@@ -27,7 +27,7 @@
 mod alloc_;
 mod conn_;
 
-pub use alloc_::{SingleConnAllocCfg, TrConnAllocCfg, TrMuxAllocConfig};
+pub use alloc_::{SingleConnAllocCfg, TrConnAllocCfg, TrMuxAllocConfig, TrSlotAlloc};
 pub use conn_::{
     CurrentConnCfg, DefaultConnCfg, K_TRANSPORT_RING_CAPACITY,
     TrConnCfg,

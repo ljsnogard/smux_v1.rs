@@ -29,8 +29,14 @@
 //! - **注入**分配器（[`CountingAlloc`]，由 [`CountMuxConfig`] 交给连接）——子流环
 //!   存储、环节点、每条子流的状态节点、以及循环的本地表与暂存。
 //!
-//! 断言只落在**结构性稳定**的事实上（例如「稳态搬运不产生注入分配」）；次数本身随
-//! 实现演进，一律**打印**出来，作为 `audit-heap-alloc` 里那些「待整改」条目的量纲。
+//! 断言落在两类**结构性稳定**的事实上：
+//!
+//! - 定性不变量（例如「稳态搬运不产生注入分配」「全局侧安静」）；
+//! - **尺寸白名单**（[`K_ALLOWED_EXACT_SIZES`]）：连接路径的注入分配只能是页 / chunk /
+//!   环容量 / `Owned` 大块，出现零碎小块即失败（issue #4 验收）。
+//!
+//! 次数本身随实现演进，一律**打印**出来，作为 `audit-heap-alloc` 里那些「待整改」
+//! 条目的量纲。
 //!
 //! # 两条测量纪律（都踩过坑）
 //!
@@ -150,11 +156,21 @@ static INJ_ALLOCS: AtomicUsize = AtomicUsize::new(0usize);
 /// 注入分配器上的分配字节数。
 static INJ_BYTES: AtomicUsize = AtomicUsize::new(0usize);
 
-/// 注入分配 size 直方图的小值区：`0..=256` 字节精确计数（不分配）。
-static INJ_SMALL_SIZES: [AtomicUsize; 257] = [const { AtomicUsize::new(0) }; 257];
+/// 注入分配 size 直方图的**精确区**：`0..=16392` 字节逐尺寸计数（不分配）。
+///
+/// 上限取 16392：默认 `max_packet_size = 4096`、公共 ring 8196、mux 搬出暂存
+/// 16384（`Owned` 控制块另加 8 B，实测 16392）都落在这里；更大的（协商出更大
+/// `max_packet_size` 时）进分桶区。
+static INJ_EXACT_SIZES: [AtomicUsize; 16393] = [const { AtomicUsize::new(0) }; 16393];
 
 /// 注入分配 size 直方图的大值区：按 `floor(log2(size))` 分桶（不分配）。
 static INJ_LARGE_SIZE_BUCKETS: [AtomicUsize; 64] = [const { AtomicUsize::new(0) }; 64];
+
+/// 注入分配器上**当前在途**的字节数（分配加、释放减）。
+static INJ_LIVE_BYTES: AtomicUsize = AtomicUsize::new(0usize);
+
+/// 注入分配器上**历史峰值**的在途字节数。
+static INJ_PEAK_BYTES: AtomicUsize = AtomicUsize::new(usize::MIN);
 
 /// 计数用的**注入**分配器：每次分配累加，内存直接向 [`System`] 要。
 ///
@@ -171,13 +187,19 @@ struct CountingAlloc;
 
 unsafe impl Allocator for CountingAlloc {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        let slot = System.allocate(layout)?;
         INJ_ALLOCS.fetch_add(1usize, Ordering::Relaxed);
         INJ_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
         record_size_(layout.size());
-        System.allocate(layout)
+        // 在途字节只统计**真正成功**的分配：否则一次失败的页请求会把峰值抬高，
+        // 让「峰值是否暴升」的判据失真。
+        let live = INJ_LIVE_BYTES.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+        INJ_PEAK_BYTES.fetch_max(live, Ordering::Relaxed);
+        Result::Ok(slot)
     }
 
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        INJ_LIVE_BYTES.fetch_sub(layout.size(), Ordering::Relaxed);
         // SAFETY: `ptr` 由本分配器按同一 `layout` 向 `System` 分配（调用方保证）。
         unsafe { System.deallocate(ptr, layout) }
     }
@@ -187,24 +209,98 @@ unsafe impl AllocatorClone for CountingAlloc {}
 
 /// 记录一次注入分配的大小；小值精确计数、大值按 2 的幂分桶，全程不分配。
 fn record_size_(size: usize) {
-    if size <= 256usize {
-        INJ_SMALL_SIZES[size].fetch_add(1usize, Ordering::Relaxed);
+    if size <= 16392usize {
+        INJ_EXACT_SIZES[size].fetch_add(1usize, Ordering::Relaxed);
         return;
     }
     let bucket = (usize::BITS - size.leading_zeros()) as usize;
     INJ_LARGE_SIZE_BUCKETS[bucket.min(63usize)].fetch_add(1usize, Ordering::Relaxed);
 }
 
-/// 打印注入分配的 size 直方图：用于判断「是否还有零碎的小块分配」。
+/// 清空注入分配的 size 直方图。
 ///
-/// - 小值（`<= 256 B`）逐个 size 打印，便于发现 `Shared` 控制块、`RingBlock_` 之类；
-/// - 大值按 2 的幂区间打印，`1024` / `2048` / `4096` 等页或 chunk 尺寸应各自成峰。
+/// # 为什么需要它
+///
+/// 用例开头会先直测一对环缓冲（[`measure_pair_from_alloc_`]）：那**两次**注入分配
+/// 是测试脚手架自己建的环存储 + 环控制块（`RingBlock_`，184 B），不属于连接内部
+/// 分配面。直方图只用于回答「连接路径还有没有零碎小块」，因此测完探针就清零，
+/// 让白名单断言只覆盖建连 / 建流 / 拆流三个阶段。
+fn reset_injected_size_histogram_() {
+    for count in INJ_EXACT_SIZES.iter() {
+        count.store(0usize, Ordering::Relaxed);
+    }
+    for count in INJ_LARGE_SIZE_BUCKETS.iter() {
+        count.store(0usize, Ordering::Relaxed);
+    }
+}
+
+/// 断言连接路径**不再出现任何零碎小块**（issue #4 验收）。
+///
+/// # 判据
+///
+/// 连接内部的小对象都进了按寿命划分的 `BumpListAlloc` 槽位，大块走 `PageAlloc`；
+/// 因此注入侧不应再有 `<= 256 B` 的分配。白名单为空：16 / 24 / 48 / 96 / 184 B
+/// 这些基线零碎值一旦回来（通常是漏套的 `Shared` 控制块或 `RingBlock_`）立刻失败。
+///
+/// 大于 256 B 的请求只做分桶打印，不在本函数断言：页 backing 的精确尺寸由
+/// `bumplist_alloc` 的页索引区决定，不适合在用例里写死。
+/// 连接路径允许出现的**精确**注入尺寸。
+///
+/// 这是 issue #4 的长期门禁：新增一种分配形状（零碎小块、未预期的环容量或页
+/// backing）都会让断言失败，必须显式改这里并说明原因。
+///
+/// | 尺寸 | 来源 |
+/// | --- | --- |
+/// | 2048 | 槽位 P2K 页 backing；B+ / B 树 `SlabList` 2 KiB chunk |
+/// | 4096 | `MpmcChan` 4 KiB 等待 slab；子流 / 帧暂存 `Owned<[u8]>`；`max_packet_size` |
+/// | 4104 / 4776 / 5256 / 5800 | `BumpListAlloc` P2K 首页 backing（页 + 页索引区） |
+/// | 8196 | 公共报文 ring 容量 `2 * (2 + max_packet_size)` |
+/// | 16392 | 复用循环搬出暂存 `K_MAX_DATA_CHUNK`（16384 + `Owned` 控制块 8 B） |
+const K_ALLOWED_EXACT_SIZES: [usize; 8] =
+    [2048, 4096, 4104, 4776, 5256, 5800, 8196, 16392];
+
+/// 断言连接路径的注入尺寸全部落在白名单内（issue #4 验收）。
+///
+/// # 判据
+///
+/// 连接内部的小对象都进了按寿命划分的 `BumpListAlloc` 槽位，大块走 `PageAlloc`；
+/// 因此注入侧只应出现「页 / chunk / 环容量 / `Owned` 大块」这些结构尺寸。
+/// 16 / 24 / 48 / 96 / 184 B 这些基线零碎值一旦回来（通常是漏套的 `Shared` 控制块
+/// 或 `RingBlock_`）立刻失败。
+fn assert_injected_sizes_whitelisted_() {
+    for (size, count) in INJ_EXACT_SIZES.iter().enumerate() {
+        let n = count.load(Ordering::Relaxed);
+        if n == 0usize || K_ALLOWED_EXACT_SIZES.contains(&size) {
+            continue;
+        }
+        panic!(
+            "连接路径出现了 {n} 次 {size} B 的注入分配，不在白名单 \
+             {K_ALLOWED_EXACT_SIZES:?} 内：小对象应当进槽位（`BumpListAlloc`），\
+             大块应当走 `PageAlloc`；是不是漏套了某个 `Shared` 控制块或 \
+             `RingBlock_`，或者新增了未登记的分配形状？"
+        );
+    }
+    for (bucket, count) in INJ_LARGE_SIZE_BUCKETS.iter().enumerate() {
+        let n = count.load(Ordering::Relaxed);
+        assert_eq!(
+            n, 0usize,
+            "连接路径出现了 {n} 次 16384 B 以上的注入分配（桶 {bucket}）：\
+             协商出的 `max_packet_size` 超出用例假设，或大块被误塞进了槽位"
+        );
+    }
+}
+
+/// 打印连接注入分配的 size 直方图：用于判断「是否还有零碎的小块分配」。
+///
+/// - `<= 16392 B` 逐个 size 精确打印，便于发现 `Shared` 控制块、`RingBlock_` 或未登记
+///   的环容量；
+/// - 更大值按 2 的幂区间打印（协商出更大的 `max_packet_size` 时才可能出现）。
 fn dump_injected_sizes_() {
-    println!("[probe] 注入分配 size 直方图（小值精确 / 大值按 2 的幂）");
-    for (size, count) in INJ_SMALL_SIZES.iter().enumerate() {
+    println!("[probe] 连接注入分配 size 直方图（<=16392 B 精确 / 更大按 2 的幂）");
+    for (size, count) in INJ_EXACT_SIZES.iter().enumerate() {
         let n = count.load(Ordering::Relaxed);
         if n != 0usize {
-            println!("[probe]   size={size:>4} B ×{n}");
+            println!("[probe]   size={size:>5} B ×{n}");
         }
     }
     for (bucket, count) in INJ_LARGE_SIZE_BUCKETS.iter().enumerate() {
@@ -368,11 +464,30 @@ fn disarm_() {
     G_ARMED.store(false, Ordering::Relaxed);
 }
 
+/// 当前注入分配的在途字节数。
+fn live_bytes_() -> usize {
+    INJ_LIVE_BYTES.load(Ordering::Relaxed)
+}
+
+/// 注入分配的历史峰值在途字节数。
+fn peak_bytes_() -> usize {
+    INJ_PEAK_BYTES.load(Ordering::Relaxed)
+}
+
 /// 打印一个阶段的用量（必须在 [`disarm_`] 之后调用，避免把打印自身的分配算进去）。
+///
+/// 末尾的 `live / peak` 是**注入分配器的在途字节**：`peak` 是整条用例的历史峰值，
+/// 页数近似 = `peak / 页大小`。峰值是跨阶段单调不减的，因此逐行读它即可看出
+/// 峰值出现在哪个阶段。
 fn report_(phase: &str, global: Usage_, injected: Usage_) {
     println!(
-        "[alloc] {phase:<22} 全局 {:>6} 次 / {:>9} B    注入 {:>6} 次 / {:>9} B",
-        global.allocs_, global.bytes_, injected.allocs_, injected.bytes_
+        "[alloc] {phase:<22} 全局 {:>6} 次 / {:>9} B    注入 {:>6} 次 / {:>9} B    live {:>9} B / peak {:>9} B",
+        global.allocs_,
+        global.bytes_,
+        injected.allocs_,
+        injected.bytes_,
+        live_bytes_(),
+        peak_bytes_()
     );
 }
 
@@ -566,10 +681,13 @@ where
         "绑定 + 监听阶段发生了 {} 次全局分配（9 个 dock）——listener 通知或 retired 列表可能又回到了堆上",
         bind_global.allocs_
     );
+    // issue #4 R5（循环本地槽位化）后的实测：**25 次**。身份节点进
+    // IdentityNodeAlloc、完成源进 RequestAlloc、循环暂存改由各循环槽位承载后，
+    // 本阶段只剩请求通道等待节点与 retired 临时列表。
     assert_eq!(
-        bind_injected.allocs_, 48usize,
-        "9 个 dock（1 binding + 8 listener）实测 48 次注入分配（身份节点 + 请求通道\
-         等待节点 + retired 临时列表 + 8 次 per-loop bump 页），实际 {}",
+        bind_injected.allocs_, 25usize,
+        "9 个 dock（1 binding + 8 listener）实测 25 次注入分配（请求通道等待节点 + \
+         retired 临时列表），实际 {}",
         bind_injected.allocs_
     );
     // -- 阶段 3：建 K_CHANNELS 条子流（不含数据）；逐条打印注入分配的增量。
@@ -720,7 +838,7 @@ where
     // -- 阶段 5：拆流（丢弃发送半边 → 等对端 EOF）。
     //
     // R8 起身份释放由 `main_loop::flush_releasable_` 做：它的扫描结果列表用
-    // `C::RegistryAlloc`（空列表不分配），因此每批实际释放会多一次注入分配。本阶段
+    // `C::RequestAlloc`（空列表不分配），因此每批实际释放会多一次注入分配。本阶段
     // 只打印、不设上限断言——这里的次数随「一批里释放了几条子流」变化，不是结构性
     // 不变量；结构性不变量是上面「稳态搬运注入 0 / 全局 ≤ 上限」那两条。
     drop(txs_a);
@@ -786,6 +904,9 @@ fn measure_pair_from_alloc_() -> (Usage_, Usage_) {
 async fn alloc_count_baseline_tokio_() {
     // 先直测缓冲本身：注入 +2（两块内存），全局 +0（分配器内联，没有擦除分配）。
     let (probe_global, probe_injected) = measure_pair_from_alloc_();
+    // 探针的两笔注入分配（环存储 + `RingBlock_`）是测试脚手架，不属于连接分配面；
+    // 清掉直方图，后面的白名单断言与打印只覆盖连接本身。
+    reset_injected_size_histogram_();
     assert_eq!(
         probe_injected.allocs_, 2usize,
         "造一对环缓冲应当只向注入分配器要两次内存（Tx / Rx 各一块），实际 {} 次",
@@ -805,6 +926,14 @@ async fn alloc_count_baseline_tokio_() {
     let scope = rt.local_scope();
     let (build_global, build_injected) = scope.run_until(run_baseline_(&rt, &scope)).await;
     dump_injected_sizes_();
+    assert_injected_sizes_whitelisted_();
+    // 峰值汇总：`P2K` 页大小下，页数近似 = `peak / 2048`（首页带页索引区，偏差在
+    // 一两页内）。这里只打印，不设上限断言——判据是「相对基线的 1.2×」。
+    println!(
+        "[alloc] 注入在途峰值       {} B（P2K 页数近似 {}）",
+        peak_bytes_(),
+        peak_bytes_().div_ceil(2048usize)
+    );
 
     // 注入侧确实发生了建流该有的分配——否则「全局侧安静」可能只是因为什么都没建。
     assert!(

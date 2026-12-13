@@ -144,15 +144,18 @@ pub use channel_half::{ChannelRx, ChannelTx};
 pub use channel_listener::{ChannelListener, ListenerError};
 pub use config_::{
     SingleConnAllocCfg, CurrentConnCfg, DefaultConnCfg, K_TRANSPORT_RING_CAPACITY, TrConnAllocCfg,
+    TrSlotAlloc,
     TrConnCfg, TrMuxAllocConfig,
 };
 pub use dock_binding::{BindingError, DockBinding};
 pub use crate::protocol_::{Dock, FrameKind, MuxError};
 pub use frame_::{FieldId, FrameHeader, flags};
 pub use mux_connection::{BindError, MuxConnection};
+#[cfg(feature = "bump-stats")]
+pub use mux_connection::SlotStats;
 pub use ring_::{
     BufferedChannel, BufferedRx, BufferedTx, MuxChanBuff_, MuxChanBuffOwnedBy, RingBuildErr,
-    new_buffered_channel,
+    new_buffered_channel, new_buffered_channel_with,
 };
 pub use telegraph::{DemandErr, Receiver, RecvDatagram, Sender, Telegraph, TelegraphError};
 
@@ -162,27 +165,25 @@ pub(crate) use chan_cfg_::MpmcChanCfg_;
 /// 连接配置对应的分配器配置类型。
 pub(crate) type ConnAllocCfg_<C> = <C as TrConnCfg>::AllocCfg<'static>;
 
-/// 连接内部结构（注册表 / 索引 / 事件通道）的分配器投影。
+/// 建流期 message 暂存缓冲的分配器投影：请求槽位（issue #4）。
 pub(crate) type ConnAlloc_<C> =
-    <<C as TrConnCfg>::AllocCfg<'static> as TrMuxAllocConfig>::RegistryAlloc;
+    <ConnAllocCfg_<C> as TrConnAllocCfg>::RequestAlloc;
 
 /// 身份节点（`ChannelOwner_` / `TgOwner_` / `LsnOwner_` 里的 `Shared` 节点，以及
-/// `DockCtx_` 的 `unbind_requested_` 标志）的分配器投影。
+/// `DockCtx_` 的 `unbind_requested_` 标志）的分配器投影（identity 槽位）。
 pub(crate) type ConnChanOwnerAlloc_<C> =
-    <ConnAllocCfg_<C> as TrMuxAllocConfig>::ChanOwnerAlloc;
+    <ConnAllocCfg_<C> as TrConnAllocCfg>::IdentityNodeAlloc;
 
-/// 连接核心 / 共享量 / 取消令牌的分配器投影。
-pub(crate) type ConnCoreAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::ConnCoreAlloc;
+/// 连接核心 / 共享量 / 取消令牌的分配器投影（issue #4 的连接级静态槽位）。
+pub(crate) type ConnStaticAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::ConnStaticAlloc;
 
-/// 公共报文子流（`PublicChannel_` 与两条 ring）的分配器投影。
-pub(crate) type ConnPublicAlloc_<C> = <ConnAllocCfg_<C> as TrConnAllocCfg>::PublicAlloc;
 pub(crate) use control_state_::{
     ControlState_, HINT_MAIN_RELEASE, HINT_MAIN_RESET, HINT_MAIN_RETIRED, HINT_MAIN_TIMER,
     HINT_MAIN_TX_DRAINED, HINT_MAIN_WINDOW_DIRTY,
 };
-pub(crate) use arena_::{ConnArena_, TcsOf_, new_arena_};
+pub(crate) use arena_::{ConnArena_, TcsOf_};
 #[cfg(test)]
-pub(crate) use arena_::new_test_arena_;
+pub(crate) use arena_::{new_test_arena_, new_test_conn_static_, new_test_identity_node_};
 pub(crate) use main_loop::{EstablishRole_, MainLoopErr_, MainLoopReply_, MainLoopRequest_, TcsReply_, main_loop_async_};
 pub(crate) use tcs_::{TcsAbandonGuard_, Tcs_};
 pub(crate) use mux_connection::{ReadOutgoingErr_, ReserveErr_};

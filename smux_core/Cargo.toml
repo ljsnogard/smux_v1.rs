@@ -72,6 +72,10 @@ test-loop-probe = []
 # 上报调用点被消除为零指令——缺省 sink 是零大小的 `NoMetrics`，每个方法都是
 # `#[inline(always)]` 空实现。本 feature **不引入任何依赖**。
 metrics = []
+# **槽位统计**：把 `bumplist_alloc` 的 `stats` 特性转发进来，并在
+# `MuxConnection::slot_stats()` 暴露四个连接槽位的页数 / 存活字节 / 峰值。
+# 只用于长测归因与诊断；关掉时槽位分配器不带统计字段，`slot_stats` 也不存在。
+bump-stats = ["bumplist_alloc/stats"]
 # **通道实现 A/B 开关**：`chan-mpmc`（默认）走 `mpmc_chan` 的定容 + 全扫/暂存
 # 兜底；`chan-flume` 切回旧的 `flume` 无界实现（`signal_` 里按 `cfg` 分派）。
 # `CancelToken_` 两种后端都使用零分配 `NotifySlot_`，不受本开关影响。它只影响内部

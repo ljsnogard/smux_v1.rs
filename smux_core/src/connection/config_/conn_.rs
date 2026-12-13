@@ -143,14 +143,6 @@ where
     /// 取分配器配置（按值；内部各结构再按用途取具体分配器）。
     fn alloc_cfg(&self) -> Self::AllocCfg<'static>;
 
-    /// 取连接内部结构用的分配器（`AllocCfg::RegistryAlloc` 的便捷投影）。
-    fn allocator(&self) -> crate::connection::ConnAlloc_<Self>
-    where
-        Self: Sized,
-    {
-        self.alloc_cfg().registry_alloc()
-    }
-
     /// 取流控策略。
     fn policy(&self) -> &Self::Policy;
 
@@ -208,16 +200,6 @@ where
         K_PENDING_MSG_CAP_DEFAULT
     }
 
-    /// 建流期 message ring 的分配器；默认复用连接内部结构的分配器。
-    ///
-    /// 只有需要**不同分配器实例**时才覆盖；若要不同**类型**，需要新增关联类型
-    /// `MsgAlloc`（破坏性变更，本阶段不做，设计稿 Q10）。
-    fn pending_msg_allocator(&self) -> crate::connection::ConnAlloc_<Self>
-    where
-        Self: Sized,
-    {
-        self.allocator()
-    }
 
     /// 子流环的**建议容量**：调用方自己分配那块内存时可以参考它。
     ///

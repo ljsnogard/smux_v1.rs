@@ -134,7 +134,7 @@ where
     ///
     /// 旧版是五个：贴传输的读 / 写泵连同连接级帧暂存环一起去掉了（见 `session_`
     /// 模块文档）。控制面这一格在 P1 之前是空转的 `ctl_`，现在由 `main_loop` 承担。
-    loops_: [CancelToken_<crate::connection::ConnCoreAlloc_<C>>; 4],
+    loops_: [CancelToken_<crate::connection::ConnStaticAlloc_<C>>; 4],
 }
 
 impl<C> MuxCore<C>
@@ -151,7 +151,7 @@ where
         reg: ChannelRegistry_<crate::connection::ConnAllocCfg_<C>>,
         control: ControlState_<crate::connection::ConnAllocCfg_<C>>,
         epoch: <C::Rt as TrClock>::Instant,
-        loops: [CancelToken_<crate::connection::ConnCoreAlloc_<C>>; 4],
+        loops: [CancelToken_<crate::connection::ConnStaticAlloc_<C>>; 4],
     ) -> Self {
         MuxCore {
             config_: config,
@@ -188,7 +188,7 @@ where
     ///
     /// 下标取 `K_LOOP_DEMUX` / `K_LOOP_MUX` / `K_LOOP_TIMER` / `K_LOOP_MAIN`，
     /// 不要写裸数字。
-    pub(crate) fn loop_token_(&self, idx: usize) -> CancelToken_<crate::connection::ConnCoreAlloc_<C>> {
+    pub(crate) fn loop_token_(&self, idx: usize) -> CancelToken_<crate::connection::ConnStaticAlloc_<C>> {
         self.loops_[idx].clone()
     }
 }
