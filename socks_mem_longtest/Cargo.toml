@@ -1,0 +1,65 @@
+# `socks_demo` 业务逻辑的长跑内存测试专用 crate。
+#
+# **不发布、不并入主 workspace**：三个运行时 feature 互斥，必须按 feature 各编译一次；
+# 并入主 workspace 会让 feature 取并集，撞上 `abs_art` 的后端唯一性守护。
+[package]
+name = "socks_mem_longtest"
+version = "0.1.0"
+edition = "2024"
+description = "基于 smux_v1_socks_demo 业务逻辑的长时间网络 churn 内存测试：RSS/PSS/HWM/live heap 采样 + 斜率判据。"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+# 业务逻辑与传输类型全部复用 demo：`run_phase` / `PhaseParams` / `Tx` / `Rx` /
+# `drain_scope` / 握手与载荷校验都不在本 crate 重写。
+smux_v1_sock_demo = { path = "../smux_v1_socks_demo", default-features = false }
+# 直接用到 `x_deps` 里的运行时值 / 作用域 trait；与 demo 同一个 path 依赖。
+smux_core = { path = "../smux_core", default-features = false }
+
+# 三个运行时 + 对应适配器：与 demo 的依赖 spec 逐字一致，保证与 smux_core 用的是
+# 同一个 source（否则环半部类型会「同名不同源」）。
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"], optional = true }
+compio = { version = "0.19.*", features = ["macros", "net", "runtime", "time"], optional = true }
+smol = { version = "2", optional = true }
+buffex_tokio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
+buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
+buffex_smol_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
+
+# 仅用于读取 glibc 的 `mallinfo2()`（live heap 交叉校验）；非 glibc 平台该字段为 0。
+libc = "0.2"
+
+[features]
+default = ["rt-compio"]
+rt-tokio = ["dep:tokio", "dep:buffex_tokio_adapt", "smux_v1_sock_demo/rt-tokio", "smux_core/test-loop-probe"]
+rt-compio = ["dep:compio", "dep:buffex_compio_adapt", "smux_v1_sock_demo/rt-compio", "smux_core/test-loop-probe"]
+rt-smol = ["dep:smol", "dep:buffex_smol_adapt", "smux_v1_sock_demo/rt-smol", "smux_core/test-loop-probe"]
+
+[lints.cargo]
+non_kebab_case_bins = "allow"
+
+[[bin]]
+name = "peer_tokio"
+path = "src/bin/peer_tokio.rs"
+required-features = ["rt-tokio"]
+
+[[bin]]
+name = "peer_compio"
+path = "src/bin/peer_compio.rs"
+required-features = ["rt-compio"]
+
+[[bin]]
+name = "peer_smol"
+path = "src/bin/peer_smol.rs"
+required-features = ["rt-smol"]
+
+# 编排器不绑定运行时；它只 spawn 两个 peer、采样 /proc、做统计与判据。
+[[bin]]
+name = "soak_runner"
+path = "src/bin/soak_runner.rs"
+
+# 开发期：与主 workspace / demo 一致，把 `bumplist_alloc` 指到同级检出（新 API）。
+[patch."https://github.com/ljsnogard/bumplist_alloc.rs.git"]
+bumplist_alloc = { path = "../../bumplist_alloc.rs" }
