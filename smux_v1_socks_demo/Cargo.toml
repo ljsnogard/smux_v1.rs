@@ -16,23 +16,23 @@ publish = false
 [dependencies]
 # `smux_v1` 的三个运行时 feature 是**互斥三选一**，因此这里必须 `default-features = false`：
 # 关掉它的缺省 compio 后端，后端选择完全交给本 crate 的 `rt-*` feature。
-# smux_v1 = { git = "https://github.com/ljsnogard/smux_v1.rs.git" }
+# smux_v1 = { git = "https://github.com/ljsnogard/smux_v1.rs.git", branch = "chore/github-deps-c31bebe" }
 smux_v1 = { path = "../smux_v1", default-features = false }
 
 # 环与分配器：**不再直接依赖**——`smux_v1` 已把 `buffex` / `mm_ptr` 经 `x_deps`
 # 转出（`smux_v1::x_deps::{buffex, mm_ptr, abs_buff}`）。下游只依赖 `smux_v1`，
 # 就自动与它用的是**同一个源、同一个 commit**，不会再出现「同名不同源的 buffex」
 # 那种环半部类型对不上的问题。
-# buffex = { git = "https://github.com/ljsnogard/buffex.rs.git", rev = "eb908224ac14b16baae5bac3d048908f1c257fcc" }
-# mm_ptr = { git = "https://github.com/ljsnogard/mm_ptr.git", branch = "dev/0.2.0" }
+# buffex = { git = "https://github.com/ljsnogard/buffex.rs.git", branch = "chore/github-deps-bc22a12d" }
+# mm_ptr = { git = "https://github.com/ljsnogard/mm_ptr.git", branch = "chore/github-deps-f5201d1b" }
 # 三个**设备适配器**一律走本机同级路径：本 demo 依赖它们「自驱动写环」的那次更新
 # （`BuffWrite::try_new_local` / `Drop` 里的关生产端 + detach 泵），而那份改动还没推
 # 到 gitee；走 git 依赖只会拿到旧 commit，demo 会在握手阶段就静止。三者必须与
 # `buffex` / `mm_ptr` / `abs_art` 同源同分支（见上面的说明）。
 
-buffex_tokio_adapt  = { git = "https://github.com/ljsnogard/buffex.rs.git", rev = "eb908224ac14b16baae5bac3d048908f1c257fcc" }
-buffex_compio_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git", rev = "eb908224ac14b16baae5bac3d048908f1c257fcc" }
-buffex_smol_adapt   = { git = "https://github.com/ljsnogard/buffex.rs.git", rev = "eb908224ac14b16baae5bac3d048908f1c257fcc" }
+buffex_tokio_adapt  = { git = "https://github.com/ljsnogard/buffex.rs.git", branch = "chore/github-deps-bc22a12d" }
+buffex_compio_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git", branch = "chore/github-deps-bc22a12d" }
+buffex_smol_adapt   = { git = "https://github.com/ljsnogard/buffex.rs.git", branch = "chore/github-deps-bc22a12d" }
 
 # buffex_tokio_adapt  = { path = "../buffex_tokio_adapt" }
 # buffex_compio_adapt = { path = "../buffex_compio_adapt" }
