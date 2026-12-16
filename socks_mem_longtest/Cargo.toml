@@ -24,9 +24,9 @@ smux_core = { path = "../smux_core", default-features = false }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"], optional = true }
 compio = { version = "0.19.*", features = ["macros", "net", "runtime", "time"], optional = true }
 smol = { version = "2", optional = true }
-buffex_tokio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
-buffex_compio_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
-buffex_smol_adapt = { git = "https://gitee.com/lino_snsalias/buffex.rs.git", optional = true }
+buffex_tokio_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git", optional = true }
+buffex_compio_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git", optional = true }
+buffex_smol_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git", optional = true }
 
 # 仅用于读取 glibc 的 `mallinfo2()`（live heap 交叉校验）；非 glibc 平台该字段为 0。
 libc = "0.2"
