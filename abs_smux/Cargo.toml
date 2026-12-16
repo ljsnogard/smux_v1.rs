@@ -11,5 +11,5 @@ categories = ["no-std"]
 license.workspace = true
 
 [dependencies]
-abs_buff = { git = "https://github.com/ljsnogard/buffex.rs.git" }
+abs_buff = { git = "https://github.com/ljsnogard/buffex.rs.git", rev = "eb908224ac14b16baae5bac3d048908f1c257fcc" }
 abs_mm = { git = "https://github.com/ljsnogard/abs_mm.git", branch = "dev/0.3.0" }

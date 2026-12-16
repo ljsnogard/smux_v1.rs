@@ -27,7 +27,7 @@ atomic_sync = { git = "https://github.com/ljsnogard/abs_sync.rs.git" }
 
 bplus_tree_cmp = { git = "https://github.com/ljsnogard/bplus_tree_cmp.git" }
 
-buffex = { git = "https://github.com/ljsnogard/buffex.rs.git" }
+buffex = { git = "https://github.com/ljsnogard/buffex.rs.git", rev = "eb908224ac14b16baae5bac3d048908f1c257fcc" }
 mm_ptr = { git = "https://github.com/ljsnogard/mm_ptr.git", branch = "dev/0.2.0" }
 mpmc_chan = { git = "https://github.com/ljsnogard/mpmc-chan.rs.git" }
 sw-scope = { git = "https://github.com/ljsnogard/sw-scope.rs.git" }
@@ -103,9 +103,9 @@ default = ["test-compio-runtime"]
 # `ReadAsInput` / `WriteAsOutput`（设备 trait 取 `futures-lite`，即 `smol::io` 的正身），
 # 环层 `BuffRead` / `BuffWrite`，**按需驱动、不 spawn**，因此这里的装配与 tokio 侧
 # 逐字同构。
-buffex_compio_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git" }
-buffex_smol_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git" }
-buffex_tokio_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git" }
+buffex_compio_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git", rev = "eb908224ac14b16baae5bac3d048908f1c257fcc" }
+buffex_smol_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git", rev = "eb908224ac14b16baae5bac3d048908f1c257fcc" }
+buffex_tokio_adapt = { git = "https://github.com/ljsnogard/buffex.rs.git", rev = "eb908224ac14b16baae5bac3d048908f1c257fcc" }
 
 # 连接层经 `abs_art` 的**值化本地作用域**（`TrLocalScope`）投递读 / 写循环，
 # 并从一个**运行时值**（`abs_art::TrTime`：计时 + 时刻）取时间能力。因此测试要给出
